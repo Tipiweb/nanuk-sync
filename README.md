@@ -143,7 +143,7 @@ encrypted.
 
 | Device | USB | Read | Change settings and clock |
 |---|---|---|---|
-| Grit X Pro (`INW3N_V2`) | serial | tested | clock tested; settings rewritten unchanged, not yet confirmed on screen |
+| Grit X Pro (`INW3N_V2`) | serial | tested | clock tested; alarm time changed and seen on screen, other settings only written back unchanged |
 | Other recent watches (Vantage, Ignite, Pacer...) | serial | should work | should work, untested |
 | Loop 2 | HID | tested (the first sync takes a few minutes) | clock tested; settings written and read back |
 | Other older devices (Loop, M200, M400, M430, V800...) | HID | should work, untested | should work, untested |
