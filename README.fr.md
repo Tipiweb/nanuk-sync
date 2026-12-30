@@ -72,10 +72,10 @@ votre utilisateur, mais elles ne sont pas chiffrées.
 
 | Appareil | USB | Lecture | Réglages et heure |
 |---|---|---|---|
-| Grit X Pro (`INW3N_V2`) | série | testée | heure testée ; réglages écrits, pas encore confirmés à l'écran |
+| Grit X Pro (`INW3N_V2`) | série | testée | heure testée ; réglages réécrits à l'identique, pas encore confirmés à l'écran |
 | Autres montres récentes (Vantage, Ignite, Pacer...) | série | devrait marcher | devrait marcher, non testé |
-| Loop 2 | HID | testée (la première synchronisation prend quelques minutes) | non |
-| Autres appareils anciens (Loop, M200, M400, M430, V800...) | HID | devrait marcher, non testé | non |
+| Loop 2 | HID | testée (la première synchronisation prend quelques minutes) | heure testée ; réglages écrits et relus |
+| Autres appareils anciens (Loop, M200, M400, M430, V800...) | HID | devrait marcher, non testé | devrait marcher, non testé |
 
 Vous avez un autre modèle ? [Signalez-le](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), que cela marche ou
 non.

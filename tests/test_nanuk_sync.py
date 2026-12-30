@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fake import FakeLoop, FakeWatch, clock, local, session_files
 
 import nanuk_sync
-from nanuk_sync import cli, data, export, i18n, settings, wire
+from nanuk_sync import cli, data, device, export, i18n, settings, wire
 from nanuk_sync.device import DeviceError, Port, StatusError, Watch
 from nanuk_sync.sync import pull
 from nanuk_sync.web import App, make_server
@@ -178,10 +178,30 @@ class OlderDeviceTest(Base):
             self.watch.read("/missing")
         self.assertEqual(caught.exception.code, 103)
 
-    def test_sync_leaves_the_clock_alone(self):
+    def test_sync_and_clock(self):
         self.assertIn("/U/0/20200101/A.BPB", pull(self.watch, self.dir / "copy").copied)
-        self.assertIsNone(cli.fix_clock(self.watch))
-        self.assertEqual(self.fake.queries, [])
+        self.watch.set_clock(NOW)
+        self.assertEqual(self.watch.clock(), NOW)
+        self.assertEqual((self.watch.battery(), self.watch.disk()), (80, (5_120_000, 12_800_000)))
+
+    def test_long_writes(self):
+        for size in (0, 30, 31, 32, 33, 61, 400, 61 * 300):  # around packet limits, and past number 255
+            with self.subTest(size):
+                self.watch.write("/EMPTY", self.content[:size])
+                self.assertEqual(self.fake.files["/EMPTY"], self.content[:size])
+
+    def test_settings(self):
+        settings.change(self.watch, {"alarm.time": "07:45", "weight": "71.5"}, now=NOW)
+        values = settings.read_all(self.watch)
+        self.assertEqual((values["alarm.time"], values["weight"]), ("07:45", "71.5"))
+
+    def test_busy_device_is_asked_again(self):
+        self.enterContext(mock.patch.object(device, "BUSY_DELAY", 0))
+        self.fake.busy = 3
+        self.assertEqual(self.watch.read("/EMPTY"), b"")
+        self.fake.busy = 100
+        with self.assertRaises(StatusError):
+            self.watch.read("/EMPTY")
 
     def test_day_after_a_clock_reset_is_read_again(self):
         path = "/U/0/20150101/A.BPB"
@@ -199,15 +219,6 @@ class OlderDeviceTest(Base):
         (root / "U/0/20240630/DSUM/DSUM.BPB").write_bytes(wire.serialize(summary))
         [day] = data.days(root)
         self.assertEqual((day.steps, day.distance), (1472, None))
-
-    def test_nothing_is_ever_written(self):
-        before = dict(self.fake.files)
-        self.assertEqual(settings.read_all(self.watch)["alarm.time"], "06:00")
-        with self.assertRaisesRegex(DeviceError, "only be read"):
-            settings.change(self.watch, {"alarm.time": "07:00"})
-        with self.assertRaisesRegex(DeviceError, "only be read"):
-            self.watch.set_clock(NOW)
-        self.assertEqual((self.fake.files, self.fake.queries), (before, []))
 
 
 class SettingsTest(Base):
@@ -414,7 +425,7 @@ class WebTest(Base):
         self.assertEqual(self.post("/api/AAA/settings", ["weight"])[0], 400)
         status, result = self.post("/api/AAA/settings", {"alarm.time": "07:15"})
         self.assertEqual((status, result["changed"][0]["new"]), (200, "07:15"))
-        values = {s["key"]: s["value"] for s in json.loads(self.request("GET", "/api/AAA/settings")[1])["settings"]}
+        values = {s["key"]: s["value"] for s in json.loads(self.request("GET", "/api/AAA/settings")[1])}
         self.assertEqual(values["alarm.time"], "07:15")
 
 

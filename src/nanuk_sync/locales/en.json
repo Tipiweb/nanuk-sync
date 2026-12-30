@@ -13,8 +13,6 @@
   "error.disconnected": "the watch was disconnected",
   "error.protocol": "unexpected data from the watch ({detail})",
   "error.status": "the watch refused: {reason} ({code})",
-  "error.read_only": "this older model can only be read, not changed",
-  "error.no_clock": "the clock of this older model cannot be read",
   "error.write_restored": "the watch did not store {file} correctly; the previous settings were restored",
   "error.write_failed": "the watch did not store {file} correctly; restoring the previous settings FAILED",
   "error.write_refused": "refusing to write {file}",
@@ -90,7 +88,6 @@
   "cli.help.http_port": "port of the web app (default: 8017)",
   "cli.help.no_browser": "do not open the browser",
   "cli.device": "{product}, serial {serial}, {path}",
-  "cli.read_only": "older model: its data can be read, its settings and clock cannot be changed",
   "cli.battery": "battery",
   "cli.clock": "clock",
   "cli.storage": "storage",
@@ -178,7 +175,6 @@
   "web.offline": "No watch found. Plug it in over USB.",
   "web.battery": "battery {percent} %",
   "web.clock": "watch time {time}",
-  "web.old_model": "older model, read only",
   "web.synced": {
     "one": "{n} file copied.",
     "other": "{n} files copied."
@@ -218,7 +214,6 @@
     "other": "last {n} recorded days"
   },
   "web.table": "Show table",
-  "web.read_only": "Older model: its settings can be read but not changed.",
   "web.no_settings": "This device has no known settings.",
   "web.save": "Save",
   "web.save_changes": {

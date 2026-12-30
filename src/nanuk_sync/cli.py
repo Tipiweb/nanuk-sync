@@ -53,12 +53,10 @@ def copied_dir(args) -> Path:
     return args.dir / next(iter(found))
 
 
-def fix_clock(watch: Watch) -> float | None:
+def fix_clock(watch: Watch) -> float:
     """Set the clock if it is off. Return how far off it was, in seconds."""
     now = datetime.now().astimezone()
     clock = watch.clock()
-    if clock is None:
-        return None
     drift = (clock.replace(tzinfo=None) - now.replace(tzinfo=None)).total_seconds()
     if abs(drift) > CLOCK_TOLERANCE or clock.utcoffset() != now.utcoffset():
         watch.set_clock(datetime.now().astimezone())
@@ -76,9 +74,6 @@ def cmd_info(args) -> None:
     for port in ports:
         print(t("cli.device", product=port.product, serial=port.serial, path=port.path))
         with open_watch(port) as watch:
-            if watch.read_only:
-                print(f"  {t('cli.read_only')}")
-                continue
             free, total = watch.disk()
             storage = t("cli.storage_value", free=f"{free / 1e6:.1f}", total=f"{total / 1e6:.1f}")
             print(f"  {t('cli.battery'):9} {watch.battery()} %")
@@ -102,7 +97,8 @@ def cmd_sync(args) -> None:
         print(t("cli.copied", n=len(report.copied), unchanged=report.unchanged, directory=target))
         if report.refused:
             print(t("cli.refused", n=len(report.refused)))
-        if not args.no_clock and (drift := fix_clock(watch)) is not None:
+        if not args.no_clock:
+            drift = fix_clock(watch)
             print(t("cli.clock_checked", drift=f"{drift:+.0f}"))
 
 
@@ -184,10 +180,7 @@ def cmd_clock(args) -> None:
     with open_watch(choose_port(args.device)) as watch:
         if args.set:
             watch.set_clock(datetime.now().astimezone())
-        clock = watch.clock()
-        if clock is None:
-            raise DeviceError(t("error.no_clock"))
-        print(f"{clock:%Y-%m-%d %H:%M:%S %z}")
+        print(f"{watch.clock():%Y-%m-%d %H:%M:%S %z}")
 
 
 def cmd_ls(args) -> None:

@@ -6,6 +6,8 @@ Requests and most files are protobuf messages. A **file operation** is a 16-bit 
 operation message (1: 0 get, 1 put, 2 merge, 3 remove; 2: path), then the content when writing. Reading a path that ends
 in `/` lists it. A **query** is a 16-bit number with the top bit set, then its parameters.
 
+Queries are the same on both kinds of devices.
+
 | Query | Meaning |
 |---|---|
 | 1 | set the system time (UTC) |
@@ -38,7 +40,11 @@ The device (`0da4:0008`) uses reports of 64 bytes.
 | 3... | payload |
 
 A message ends with an extra zero byte, counted in the length. A response starts with a 16-bit status code, 0 for
-success. Each packet with more to follow is acknowledged with the bytes `01 05` and its number.
+success. In both directions, the receiver acknowledges each packet that has more to follow with an empty packet: `01 05`
+or `11 05`, and the number of that packet.
+
+After its date changes, the Loop 2 answers 208 (wait for idling) for a short time; the request can be sent again. It also
+updates its physical profile by itself, for example the maximum heart rate when the age changes.
 
 ## Files
 

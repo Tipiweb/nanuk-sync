@@ -45,6 +45,12 @@ FIRST, NOTIFICATION, DATA, MORE = 1, 2, 4, 8
 
 MAX_PAYLOAD = 512 - 3
 HID_PACKET = 64
+HID_PAYLOAD = HID_PACKET - 3
+
+# System busy, and wait for idling: the Loop 2 answers this after a date change.
+BUSY = (202, 208)
+BUSY_RETRIES = 10
+BUSY_DELAY = 1.0  # seconds
 
 GET, PUT, MERGE, REMOVE = range(4)
 
@@ -243,42 +249,48 @@ class _SerialLink(_Link):
 
 
 class _HidLink(_Link):
-    def _send(self, payload: bytes, flags: int = 0, number: int = 0) -> None:
-        packet = bytes([1, len(payload) + 2 << 2 | flags, number]) + payload
+    def _send(self, payload: bytes, more: bool, number: int) -> None:
+        packet = bytes([1, len(payload) + 1 << 2 | more, number & 0xFF]) + payload
         self._write(packet.ljust(HID_PACKET, b"\0"))
 
-    def exchange(self, message: bytes) -> bytes:
-        if len(message) > HID_PACKET - 4:
-            raise DeviceError(t("error.protocol", detail="request too long"))
-        self._send(message)
-        response = bytearray()
-        expected = 0
+    def _receive(self, number: int) -> tuple[bool, bytes]:
+        """Return the next packet that is not a notification."""
         while True:
             packet = self._read_exactly(HID_PACKET)
-            size = (packet[1] >> 2) - (1 if packet[1] & 1 else 2)
-            if packet[0] != 0x11 or size < 0:
+            size = (packet[1] >> 2) - 1
+            if packet[0] != 0x11 or not 0 <= size <= HID_PAYLOAD:
                 raise DeviceError(t("error.protocol", detail=f"packet {packet[:3].hex()}"))
-            payload = packet[3 : 3 + size]
+            more, payload = bool(packet[1] & 1), packet[3 : 3 + size]
             if packet[1] & 2:
-                self.notifications.append(payload)
+                self.notifications.append(payload[:-1])
                 continue
-            if packet[2] != expected & 0xFF:
-                raise DeviceError(t("error.protocol", detail=f"packet {packet[2]} instead of {expected & 0xFF}"))
-            if expected == 0 and (code := int.from_bytes(payload[:2], "little")):
+            if packet[2] != number & 0xFF:
+                raise DeviceError(t("error.protocol", detail=f"packet {packet[2]} instead of {number & 0xFF}"))
+            return more, payload
+
+    def exchange(self, message: bytes) -> bytes:
+        message += b"\0"
+        chunks = [message[i : i + HID_PAYLOAD] for i in range(0, len(message), HID_PAYLOAD)]
+        for number, chunk in enumerate(chunks):
+            more = number < len(chunks) - 1
+            self._send(chunk, more, number)
+            if more and self._receive(number) != (True, b""):
+                raise DeviceError(t("error.protocol", detail="did not ask for the rest of the message"))
+        response = bytearray()
+        number, more = 0, True
+        while more:
+            more, payload = self._receive(number)
+            if number == 0 and (code := int.from_bytes(payload[:2], "little")):
                 raise StatusError(code)
             response += payload
-            if not packet[1] & 1:
-                return bytes(response[2:])
-            # The acknowledgement has no payload and a length of 1.
-            self._write(bytes([1, 1 << 2 | 1, packet[2]]).ljust(HID_PACKET, b"\0"))
-            expected += 1
+            if more:
+                self._send(b"", True, number)
+            number += 1
+        return bytes(response[2:-1])
 
 
 class Watch:
     def __init__(self, path: str, hid: bool = False, timeout: float = 10.0):
-        # Nobody has shown how to write to HID devices, nor checked their
-        # queries, so only reading files is allowed on them.
-        self.read_only = hid
         self._link = (_HidLink if hid else _SerialLink)(path, timeout)
 
     @property
@@ -294,22 +306,28 @@ class Watch:
     def close(self) -> None:
         self._link.close()
 
-    def _need_write(self) -> None:
-        if self.read_only:
-            raise DeviceError(t("error.read_only"))
+    def _exchange(self, message: bytes) -> bytes:
+        """Send a request, and again while the device is busy: a refused request had no effect."""
+        for _ in range(BUSY_RETRIES):
+            try:
+                return self._link.exchange(message)
+            except StatusError as e:
+                if e.code not in BUSY:
+                    raise
+                time.sleep(BUSY_DELAY)
+        return self._link.exchange(message)
 
     def _operation(self, command: int, path: str, data: bytes = b"") -> bytes:
         header = wire.serialize([wire.uint(1, command), wire.text(2, path)])
-        return self._link.exchange(len(header).to_bytes(2, "little") + header + data)
+        return self._exchange(len(header).to_bytes(2, "little") + header + data)
 
     def query(self, query_id: int, params: bytes = b"") -> bytes:
-        return self._link.exchange((query_id | 0x8000).to_bytes(2, "little") + params)
+        return self._exchange((query_id | 0x8000).to_bytes(2, "little") + params)
 
     def read(self, path: str) -> bytes:
         return self._operation(GET, path)
 
     def write(self, path: str, data: bytes) -> None:
-        self._need_write()
         self._operation(PUT, path, data)
 
     def listdir(self, path: str) -> list[Entry]:
@@ -324,20 +342,14 @@ class Watch:
         return entries
 
     def battery(self) -> int | None:
-        if self.read_only:
-            return None
         return Msg(self.query(QUERY_GET_BATTERY)).int(1)
 
-    def disk(self) -> tuple[int, int] | None:
+    def disk(self) -> tuple[int, int]:
         """Return (free, total) bytes."""
-        if self.read_only:
-            return None
         m = Msg(self.query(QUERY_GET_DISK_SPACE))
         return m.int(1) * m.int(3), m.int(1) * m.int(2)
 
-    def clock(self) -> datetime | None:
-        if self.read_only:
-            return None
+    def clock(self) -> datetime:
         return self._parse_clock(self.query(QUERY_GET_LOCAL_TIME))
 
     @staticmethod
@@ -354,7 +366,6 @@ class Watch:
         """Set the watch to a timezone-aware time."""
         if now.tzinfo is None:
             raise ValueError("the time must have a time zone")
-        self._need_write()
         self.query(QUERY_SET_SYSTEM_TIME, wire.serialize(system_datetime(now)))
         offset = int(now.utcoffset().total_seconds() // 60)
         self.query(QUERY_SET_LOCAL_TIME, wire.serialize([*_date_time(now), wire.uint(3, offset)]))

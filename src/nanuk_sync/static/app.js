@@ -277,13 +277,12 @@ async function showSettings(view) {
   if (!device()?.connected) return add(view, "p", { className: "muted", textContent: t("web.offline") });
   const found = await api(`${base()}/settings`);
   if (mine !== request) return;
-  if (!found.settings.length) return add(view, "p", { className: "muted", textContent: t("web.no_settings") });
-  if (found.read_only) add(view, "p", { className: "muted", textContent: t("web.read_only") }).style.marginBottom = "16px";
+  if (!found.length) return add(view, "p", { className: "muted", textContent: t("web.no_settings") });
   const changes = {}, saveText = n => n ? t("web.save_changes", { n }) : t("web.save");
   const bar = add(null, "div", { className: "row" });
   const save = add(bar, "button", { className: "primary", textContent: t("web.save"), disabled: true });
   add(bar, "p", { className: "muted", textContent: t("web.backup") });
-  for (const [group, present] of Map.groupBy(found.settings, s => s.group)) {
+  for (const [group, present] of Map.groupBy(found, s => s.group)) {
     const card = add(view, "section", { className: "card" });
     add(card, "h3", { textContent: t(`group.${group}`) });
     const fields = add(card, "div", { className: "fields" });
@@ -302,7 +301,6 @@ async function showSettings(view) {
         add(holder, "span", { className: "unit", textContent: ` ${s.unit}` });
       }
       input.value = s.value;
-      input.disabled = found.read_only;
       input.addEventListener("input", () => {
         input.value === s.value ? delete changes[key] : changes[key] = input.value;
         label.classList.toggle("changed", key in changes);
@@ -312,7 +310,7 @@ async function showSettings(view) {
       });
     }
   }
-  if (!found.read_only) view.append(bar);
+  view.append(bar);
   save.onclick = async () => {
     save.disabled = true;
     save.textContent = t("web.saving");
@@ -358,7 +356,7 @@ async function refresh() {
   list.value = serial;
   const d = device();
   const parts = !d?.connected ? [t("web.offline")] : d.error ? [d.error] : [
-    devices.length < 2 && d.name, d.read_only && t("web.old_model"), d.battery != null && t("web.battery", { percent: d.battery }),
+    devices.length < 2 && d.name, d.battery != null && t("web.battery", { percent: d.battery }),
     d.clock && t("web.clock", { time: `${fullDay(d.clock)}, ${time(d.clock)}` }),
   ];
   $("watch").textContent = parts.filter(Boolean).join(" · ");
@@ -378,7 +376,7 @@ $("sync").onclick = async () => {
     const { copied, drift } = await api(`${base()}/sync`, {});
     await reload();
     const fixed = Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
-    say(t("web.synced", { n: copied }) + (drift == null ? "" : " " + fixed));
+    say(t("web.synced", { n: copied }) + " " + fixed);
   } catch (e) { say(e.message, true); }
   busy = $("device").disabled = false;
   $("sync").textContent = t("web.sync");

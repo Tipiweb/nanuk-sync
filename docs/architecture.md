@@ -17,7 +17,7 @@
 - **The raw files are the reference.** They are kept as the watch wrote them, and everything shown is computed from
   them. A better decoder therefore also improves old data.
 - **Reading is generous, writing is strict.** Every write is limited to three settings files, backed up before, read
-  back after, and undone if it differs. Older HID devices are read only.
+  back after, and undone if it differs.
 - **Local only.** The web server listens on the loopback address, checks the `Host` header, needs a random token and
   sends a strict content security policy.
 

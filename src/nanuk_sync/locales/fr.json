@@ -13,8 +13,6 @@
   "error.disconnected": "la montre a été débranchée",
   "error.protocol": "données inattendues de la montre ({detail})",
   "error.status": "la montre a refusé : {reason} ({code})",
-  "error.read_only": "ce modèle ancien peut être lu, mais pas modifié",
-  "error.no_clock": "l'heure de ce modèle ancien ne peut pas être lue",
   "error.write_restored": "la montre n'a pas enregistré {file} correctement ; les réglages précédents ont été remis",
   "error.write_failed": "la montre n'a pas enregistré {file} correctement ; la remise des réglages précédents a ÉCHOUÉ",
   "error.write_refused": "écriture de {file} refusée",
@@ -90,7 +88,6 @@
   "cli.help.http_port": "port de l'application web (par défaut : 8017)",
   "cli.help.no_browser": "n'ouvre pas le navigateur",
   "cli.device": "{product}, série {serial}, {path}",
-  "cli.read_only": "modèle ancien : ses données se lisent, ses réglages et son heure ne se modifient pas",
   "cli.battery": "batterie",
   "cli.clock": "heure",
   "cli.storage": "mémoire",
@@ -178,7 +175,6 @@
   "web.offline": "Montre non détectée. Branchez-la en USB.",
   "web.battery": "batterie {percent} %",
   "web.clock": "heure de la montre {time}",
-  "web.old_model": "modèle ancien, lecture seule",
   "web.synced": {
     "one": "{n} fichier copié.",
     "other": "{n} fichiers copiés."
@@ -218,7 +214,6 @@
     "other": "{n} derniers jours enregistrés"
   },
   "web.table": "Voir le tableau",
-  "web.read_only": "Modèle ancien : ses réglages se lisent mais ne se modifient pas.",
   "web.no_settings": "Cet appareil n'expose aucun réglage connu.",
   "web.save": "Enregistrer",
   "web.save_changes": {

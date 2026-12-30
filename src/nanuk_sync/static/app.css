@@ -77,7 +77,6 @@ svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nu
 .fields span.unit { color: var(--muted); font-size: 13px; }
 input, select { font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 6px; padding: 5px 8px; max-width: 150px; }
 #device { max-width: 220px; }
-input:disabled, select:disabled { opacity: .7; }
 input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }

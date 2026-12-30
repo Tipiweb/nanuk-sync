@@ -46,10 +46,8 @@ class App:
             if port:
                 try:
                     with self.lock, cli.open_watch(port) as watch:
-                        clock = watch.clock()
-                        item["read_only"] = watch.read_only
                         item["battery"] = watch.battery()
-                        item["clock"] = clock and clock.isoformat()
+                        item["clock"] = watch.clock().isoformat()
                 except (DeviceError, wire.WireError) as e:
                     item["error"] = cli.explain(e)
             out.append(item)
@@ -60,12 +58,11 @@ class App:
         with self.lock, cli.open_watch(port) as watch:
             report = pull(watch, data.device_dir(self.root, port.serial))
             drift = cli.fix_clock(watch)
-        return {"copied": len(report.copied), "drift": None if drift is None else round(drift)}
+        return {"copied": len(report.copied), "drift": round(drift)}
 
-    def settings(self, serial: str) -> dict:
+    def settings(self, serial: str) -> list[dict]:
         with self.lock, cli.open_watch(cli.choose_port(serial)) as watch:
             values = settings.read_all(watch)
-            read_only = watch.read_only
         items = [
             {
                 "key": key,
@@ -76,7 +73,7 @@ class App:
             for key, value in values.items()
             if value is not None
         ]
-        return {"read_only": read_only, "settings": items}
+        return items
 
     def change(self, serial: str, changes) -> dict:
         if not isinstance(changes, dict) or not all(isinstance(v, str) for v in changes.values()):

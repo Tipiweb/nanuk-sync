@@ -205,12 +205,26 @@ class FakeWatch:
 class FakeLoop(FakeWatch):
     """The same files behind the 64-byte packets of older devices."""
 
+    busy = 0  # number of requests to refuse
+
     def _run(self):
         try:
             while True:
-                packet = self._take(64)
-                assert packet[0] == 1
-                self._answer(packet[3 : 3 + (packet[1] >> 2) - 2])
+                message, number, more = b"", 0, True
+                while more:
+                    packet = self._take(64)
+                    assert packet[0] == 1 and packet[2] == number & 0xFF
+                    more = packet[1] & 1
+                    message += packet[3 : 2 + (packet[1] >> 2)]
+                    if more:
+                        self._send(b"", 1, number & 0xFF)
+                    number += 1
+                assert message[-1:] == b"\0"
+                if self.busy:
+                    self.busy -= 1
+                    self._status(208)
+                else:
+                    self._answer(message[:-1])
         except OSError:
             pass
 
