@@ -861,67 +861,120 @@ async function showAsk(view) {
   if (!serial) return empty(view, "web.empty");
   const mine = request;
   let found;
-  try { found = await api("/api/ask/models"); } catch (e) { return say(e.message, true); }
+  try { found = await api(`${base()}/ask`); } catch (e) { return say(e.message, true); }
   if (mine !== request) return;
   const card = add(view, "section", { className: "card" });
   add(card, "h3", { textContent: t("web.ask") });
   add(card, "p", { className: "muted", textContent: t("web.ask.local_note") });
+  let ticket = 0; // a late answer must never replace a newer one
+
+  // The question field comes first; it is hidden when there is no local model.
+  let ask = null;
   if (found.error) {
     add(card, "p", { className: "notice", textContent: found.error });
-    return;
+  } else {
+    add(card, "label", { textContent: t("web.ask.question_label") });
+    const question = add(card, "textarea", {
+      className: "ask-question", rows: 3, maxLength: 2000,
+      placeholder: t("web.ask.question_placeholder"), "aria-label": t("web.ask.question_label"),
+    });
+    let model = found.models.reduce((a, b) => a.size >= b.size ? a : b).name;
+    let modelList = null;
+    const row = add(card, "div", { className: "row" });
+    const button = add(row, "button", { className: "primary", textContent: t("web.ask.send") });
+    if (found.models.length > 1) {
+      const label = add(row, "label", {}, t("web.ask.model") + " ");
+      modelList = add(label, "select", { className: "ask-model" });
+      found.models.forEach(item => add(modelList, "option", { value: item.name, textContent: item.name }));
+      modelList.value = model;
+      modelList.onchange = () => { model = modelList.value; };
+    }
+    ask = { question, button, model: () => modelList ? modelList.value : model };
+    const examples = add(card, "div", { className: "row ask-examples" });
+    for (const key of ["web.ask.example_sleep", "web.ask.example_activity", "web.ask.example_sessions"]) {
+      add(examples, "button", { type: "button", textContent: t(key), onclick: () => { question.value = t(key); question.focus(); } });
+    }
   }
 
-  add(card, "label", { textContent: t("web.ask.question_label") });
-  const question = add(card, "textarea", {
-    className: "ask-question", rows: 3, maxLength: 2000,
-    placeholder: t("web.ask.question_placeholder"), "aria-label": t("web.ask.question_label"),
-  });
-  let model = found.models.reduce((a, b) => a.size >= b.size ? a : b).name;
-  let modelList = null;
-  if (found.models.length > 1) {
-    const row = add(card, "div", { className: "row filter" });
-    const label = add(row, "label", {}, t("web.ask.model") + " ");
-    modelList = add(label, "select", { className: "ask-model" });
-    found.models.forEach(item => add(modelList, "option", { value: item.name, textContent: item.name }));
-    modelList.value = model;
-    modelList.onchange = () => { model = modelList.value; };
-  }
-  const examples = add(card, "div", { className: "row actions" });
-  for (const key of ["web.ask.example_sleep", "web.ask.example_activity", "web.ask.example_sessions"]) {
-    add(examples, "button", { textContent: t(key), onclick: () => { question.value = t(key); question.focus(); } });
-  }
-  const row = add(card, "div", { className: "row actions" });
-  const button = add(row, "button", { className: "primary", textContent: t("web.ask.send") });
-  const answer = add(card, "div");
+  // The three menus always work, with or without a model, and answer at once when changed.
+  if (ask) add(card, "h3", { className: "ask-menus", textContent: t("web.ask.menus") });
+  const row = add(card, "div", { className: "row" });
+  const metricList = add(add(row, "label", {}, t("web.ask.metric") + " "), "select", { className: "ask-choice", "aria-label": t("web.ask.metric") });
+  const measureList = add(add(row, "label", {}, t("web.ask.measure") + " "), "select", { className: "ask-choice", "aria-label": t("web.ask.measure") });
+  const periodList = add(add(row, "label", {}, t("web.period") + " "), "select", { className: "ask-choice", "aria-label": t("web.period") });
+  for (const [id, text] of Object.entries(found.labels.metrics)) add(metricList, "option", { value: id, textContent: text });
+  for (const period of found.periods) add(periodList, "option", { value: period.id, textContent: period.label });
+  periodList.value = "last_7_days";
+  const out = add(card, "div");
 
-  button.onclick = async () => {
-    const mine = request, askedSerial = serial, askedTab = current;
-    const path = `/api/${encodeURIComponent(askedSerial)}/ask`;
-    button.disabled = true;
-    button.textContent = t("web.ask.thinking");
-    answer.replaceChildren();
+  const show = result => {
+    const block = add(out, "div", { className: "ask-result" });
+    add(block, "h3", { textContent: result.understood });
+    const list = add(block, "ul", { className: "advice" });
+    for (const item of result.items) {
+      const li = add(list, "li", { className: item.level });
+      if (item.level !== "info") add(li, "strong", { textContent: t(`web.level.${item.level}`) });
+      const text = add(li, "p", { textContent: item.text + " " });
+      if (item.source) add(text, "a", { href: item.source, target: "_blank", rel: "noreferrer", textContent: t("web.source") });
+    }
+  };
+  const fillMeasures = metric => {
+    // The measures menu only shows what the metric supports.
+    const before = measureList.value;
+    measureList.replaceChildren(...found.supported[metric].map(measure =>
+      add(null, "option", { value: measure, textContent: found.labels.measures[measure] })));
+    if (found.supported[metric].includes(before)) measureList.value = before;
+  };
+  const stillMine = (mineTicket, askedSerial, askedTab) =>
+    mine === request && mineTicket === ticket && serial === askedSerial && current === askedTab;
+  const answerMenus = async () => {
+    const mineTicket = ++ticket, askedSerial = serial, askedTab = current;
+    out.replaceChildren();
     try {
-      const result = await api(path, { question: question.value, model: modelList ? modelList.value : model });
-      if (mine !== request || serial !== askedSerial || current !== askedTab) return;
-      add(answer, "h3", { textContent: t("web.ask.answer") });
-      add(answer, "p", { className: "ask-answer", textContent: result.text });
-      add(answer, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
-      add(answer, "p", { className: "muted small", textContent: t("web.ask.warning") });
-      if (result.numbers.length) {
-        add(answer, "p", {
-          className: "muted small", textContent: t("web.ask.numbers", { numbers: result.numbers.join(", ") }),
-        });
-      }
-      const details = add(answer, "details", { className: "ask-received" });
-      add(details, "summary", { textContent: t("web.ask.received") });
-      add(details, "pre", { className: "ask-facts", textContent: result.facts });
+      const result = await api(`${base()}/answer`, {
+        metric: metricList.value, measure: measureList.value, period: periodList.value,
+      });
+      if (!stillMine(mineTicket, askedSerial, askedTab)) return;
+      show(result);
     } catch (e) {
-      if (mine === request && serial === askedSerial && current === askedTab) say(e.message, true);
-    } finally {
-      if (mine === request && serial === askedSerial && current === askedTab) {
-        button.disabled = false;
-        button.textContent = t("web.ask.send");
+      if (stillMine(mineTicket, askedSerial, askedTab)) say(e.message, true);
+    }
+  };
+  metricList.onchange = () => { fillMeasures(metricList.value); answerMenus(); };
+  measureList.onchange = answerMenus;
+  periodList.onchange = answerMenus;
+  fillMeasures(metricList.value);
+  answerMenus(); // the first choice is answered too: a menu says nothing when its value does not change
+
+  if (ask) ask.button.onclick = async () => {
+    const mineTicket = ++ticket, askedSerial = serial, askedTab = current;
+    ask.button.disabled = true;
+    ask.button.textContent = t("web.ask.thinking");
+    out.replaceChildren();
+    try {
+      const result = await api(`${base()}/ask`, { question: ask.question.value, model: ask.model() });
+      if (!stillMine(mineTicket, askedSerial, askedTab)) return;
+      if (result.calculations.length) {
+        result.calculations.forEach(show);
+        // The menus take the first calculation: a misread question is corrected with one click.
+        const first = result.calculations[0];
+        metricList.value = first.metric;
+        fillMeasures(first.metric);
+        measureList.value = first.measure;
+        periodList.value = first.period;
+      } else {
+        add(out, "p", { className: "notice", textContent: t("web.ask.not_measured") });
       }
+      add(out, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
+      const details = add(out, "details", { className: "ask-received" });
+      add(details, "summary", { textContent: t("web.ask.received") });
+      add(details, "pre", { className: "ask-facts", textContent: result.sent });
+    } catch (e) {
+      if (stillMine(mineTicket, askedSerial, askedTab)) say(e.message, true);
+    } finally {
+      // Even when the menus were used meanwhile: this button belongs to this page only.
+      ask.button.disabled = false;
+      ask.button.textContent = t("web.ask.send");
     }
   };
 }

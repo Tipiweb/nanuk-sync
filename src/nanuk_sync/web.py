@@ -19,7 +19,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, ask, backup, cli, data, encryption, heart, i18n, report, settings, trends, wire
+from . import __version__, answers, ask, backup, cli, data, encryption, heart, i18n, report, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -107,12 +107,31 @@ class App:
     def overview(self, serial: str) -> dict:
         return trends.overview(data.device_dir(self.root, serial), i18n.language())
 
-    def ask_models(self) -> dict:
+    def _ask_months(self, serial: str) -> list[str]:
+        """The months that hold data on this device: the only months the model may name."""
+        root = data.device_dir(self.root, serial)
+        ids = answers.periods(data.days(root), data.sessions(root, i18n.language()), date.today())
+        return [period for period in ids if period not in answers.PERIODS]
+
+    def ask_menu(self, serial: str) -> dict:
+        """The menus of the Questions tab. The error concerns the AI only: the menus always work."""
+        root = data.device_dir(self.root, serial)
+        days, sessions = data.days(root), data.sessions(root, i18n.language())
         try:
             found = ask.models()
-        except ask.AskError as error:
-            return {"models": [], "error": str(error)}
-        return {"models": found, "error": t("error.ask_no_model") if not found else None}
+            error = t("error.ask_no_model") if not found else None
+        except ask.AskError as e:
+            found, error = [], str(e)
+        return {
+            "labels": answers.labels(),
+            "supported": {metric: list(answers.supported(metric)) for metric in answers.METRICS},
+            "periods": [
+                {"id": period, "label": answers.period_label(period)}
+                for period in answers.periods(days, sessions, date.today())
+            ],
+            "models": found,
+            "error": error,
+        }
 
     def ask_question(self, serial: str, change: dict) -> dict:
         if (
@@ -122,8 +141,22 @@ class App:
             or (change["model"] is not None and not isinstance(change["model"], str))
         ):
             raise ValueError(t("error.request"))
+        root = data.device_dir(self.root, serial)
         # Deliberately no app.lock: a local model must not block watch conversations.
-        return ask.answer(data.device_dir(self.root, serial), change["question"], change["model"])
+        result = ask.understand(change["question"], self._ask_months(serial), change["model"])
+        calculations = [answers.calculate(root, c["metric"], c["measure"], c["period"]) for c in result["calculations"]]
+        return {"model": result["model"], "calculations": calculations, "sent": result["sent"]}
+
+    def answer(self, serial: str, change: dict) -> dict:
+        """One calculation, chosen with the menus: no AI involved."""
+        if (
+            not isinstance(change, dict)
+            or set(change) != {"metric", "measure", "period"}
+            or not all(isinstance(change[key], str) for key in ("metric", "measure", "period"))
+        ):
+            raise ValueError(t("error.request"))
+        root = data.device_dir(self.root, serial)
+        return answers.calculate(root, change["metric"], change["measure"], change["period"])
 
     def report(self, serial: str, query: dict) -> dict:
         root = data.device_dir(self.root, serial)
@@ -306,8 +339,6 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             name, content_type = STATIC[url.path]
             self._send(200, files(__package__).joinpath("static", name).read_bytes(), content_type)
-        elif url.path == "/api/ask/models":
-            self._json(self.app.ask_models())
         elif url.path == "/api/app":
             self._json({"version": __version__, "languages": i18n.languages()})
         elif url.path == "/api/texts":
@@ -320,6 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.history, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/overview", path):
             self._run(self.app.overview, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/ask", path):
+            self._run(self.app.ask_menu, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/report", path):
             self._run(self.app.report, m[1], parse_qs(url.query))
         elif m := re.fullmatch(r"/api/([^/]+)/night/([\d-]+)", path):
@@ -374,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(url.path)
         if m := re.fullmatch(r"/api/([^/]+)/ask", path):
             self._run(self.app.ask_question, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/answer", path):
+            self._run(self.app.answer, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
             self._run(self.app.sync, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):

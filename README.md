@@ -12,7 +12,8 @@ bear in Inuktitut.
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
 - see your heart rate over a whole day, from what the watch [measures by itself](docs/heart.md)
 - see what is unusual for you, compared with your own past
-- ask questions about your data to an AI that runs [on your computer](docs/ask.md) (optional, with Ollama)
+- ask questions about your data and get [computed answers](docs/ask.md), from menus or in your own words (optional, with an
+  AI that runs on your computer)
 - keep everything in one verified backup file
 - export sessions to GPX or TCX, and days to CSV
 - import a GPX file as a route on the watches that support it (experimental)
@@ -60,7 +61,7 @@ nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
 nanuk heart                     # heart rate over the last day measured
 nanuk advice                    # compare the last days with recommendations and your past
-nanuk ask "Do I sleep enough?"   # ask a local AI model (--facts shows what it gets)
+nanuk ask "Do I sleep enough?"   # computed by Nanuk; a local AI only reads the question
 nanuk records
 nanuk report                    # sum up the week next to the previous one (--month for the month)
 nanuk backup                    # save all the copied data in one file
@@ -157,13 +158,14 @@ With one recipient, Nanuk warns without blocking: losing that key loses the back
 keys separately. Most encryption tests use a fake `age`; one real-`age` round trip runs when age is installed.
 Hardware-key plugins have not been tested on a real key.
 
-### Questions to a local AI
+### Questions about your data
 
-`nanuk ask` and the *Questions* tab send your question and a summary of your data to [Ollama](https://ollama.com), on your
-computer only. Models that run elsewhere are refused. The summary holds no place, session name or serial number: `nanuk ask
---facts` prints it. Install Ollama and a model yourself; Nanuk never downloads one. A small model is sometimes wrong with
-confidence: Nanuk points out the figures that do not come from your data, but check the answers. This is not medical
-advice.
+`nanuk ask` and the *Questions* tab compute an answer from three choices: a measurement, a calculation and a period. The menus
+need no AI: `nanuk ask --metric sleep --period last_28_days`. To ask in your own words, install [Ollama](https://ollama.com) and
+a model yourself; Nanuk never downloads one. The model, on your computer only, then just makes the three choices: it receives
+your question, the names of the measurements and the months that hold data, never a value, and it writes nothing that is shown.
+`nanuk ask --prompt "…"` prints exactly what it would get. It can still misread a question: each answer starts with what was
+understood, and the menus correct it. This is not medical advice.
 
 ### Privacy
 

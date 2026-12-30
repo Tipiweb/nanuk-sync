@@ -14,7 +14,8 @@ inuktitut.
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
 - voir votre cœur au fil d'une journée, d'après ce que la montre [mesure toute seule](docs/heart.md)
 - voir ce qui est inhabituel pour vous, d'après votre propre passé
-- poser des questions sur vos données à une IA qui tourne [sur votre ordinateur](docs/ask.md) (en option, avec Ollama)
+- poser des questions sur vos données et obtenir des [réponses calculées](docs/ask.md), par des menus ou avec vos mots (en
+  option, avec une IA qui tourne sur votre ordinateur)
 - tout garder dans un seul fichier de sauvegarde vérifié
 - exporter les séances en GPX ou TCX, et les journées en CSV
 - importer un fichier GPX comme itinéraire sur les montres qui le permettent (expérimental)
@@ -62,7 +63,7 @@ nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
 nanuk heart                     # fréquence cardiaque au fil du dernier jour mesuré
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
-nanuk ask "Est-ce que je dors assez ?"   # interroge une IA locale (--facts montre ce qu'elle reçoit)
+nanuk ask "Est-ce que je dors assez ?"   # calculé par Nanuk ; l'IA locale lit seulement la question
 nanuk records
 nanuk report                    # résume la semaine à côté de la précédente (--month pour le mois)
 nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
@@ -160,13 +161,14 @@ contrôle complet. Avec un seul destinataire, Nanuk avertit sans bloquer : perdr
 Ajoutez un second destinataire et gardez les deux clés séparément. Les clés matérielles n'ont pas encore été essayées
 avec une vraie clé.
 
-### Questions à une IA locale
+### Questions sur vos données
 
-`nanuk ask` et l'onglet *Questions* envoient votre question et un résumé de vos données à [Ollama](https://ollama.com), sur
-votre ordinateur seulement. Les modèles qui tournent ailleurs sont refusés. Le résumé ne contient ni lieu, ni nom de
-séance, ni numéro de série : `nanuk ask --facts` l'affiche. Installez Ollama et un modèle vous-même ; Nanuk n'en
-télécharge jamais. Un petit modèle se trompe parfois avec assurance : Nanuk signale les nombres qui ne viennent pas de
-vos données, mais vérifiez les réponses. Ce n'est pas un avis médical.
+`nanuk ask` et l'onglet *Questions* calculent une réponse à partir de trois choix : une mesure, un calcul et une période. Les
+menus se passent d'IA : `nanuk ask --metric sleep --period last_28_days`. Pour demander avec vos mots, installez vous-même
+[Ollama](https://ollama.com) et un modèle ; Nanuk n'en télécharge jamais. Le modèle, sur votre ordinateur seulement, fait alors
+juste ces trois choix : il reçoit votre question, les noms des mesures et les mois avec des données, jamais une valeur, et il
+n'écrit rien de ce qui est affiché. `nanuk ask --prompt "…"` montre exactement ce qu'il recevrait. Il peut encore mal lire une
+question : chaque réponse commence par ce qui a été compris, et les menus la corrigent. Ce n'est pas un avis médical.
 
 ### Vie privée
 

@@ -81,7 +81,7 @@ class LanguageTest(Base):
     def test_texts_match_the_code(self):
         source = Path(nanuk_sync.__file__).parent
         code = "".join(p.read_text() for p in [*source.glob("*.py"), source / "static/app.js"])
-        used = set(re.findall(r"""["'`]((?:error|cli|web)\.[\w.]+)["'`]""", code))
+        used = set(re.findall(r"""["'`]((?:error|cli|web|answers)\.[\w.]+)["'`]""", code))
         used |= {f"cli.help.{name}" for name in re.findall(r'command\("(\w+)"', code)}
         script = (source / "static/app.js").read_text()
         used |= {f"web.{tab}" for tab in re.findall(r"(\w+): show[A-Z]", script)}

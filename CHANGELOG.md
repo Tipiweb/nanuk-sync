@@ -4,10 +4,11 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- Questions about your data, with an answer computed by Nanuk Sync: `nanuk ask` and the *Questions* tab. Choose a
+  measurement, a calculation and a period in the menus, or write your question: an AI model on your computer, with Ollama,
+  then only makes that choice. It never sees your data and writes no figure; models that run elsewhere are refused
 - The heart rate over a day, from what the watch measures by itself: `nanuk heart` and the *Activity* tab. Optionally, the
   range that a separately installed forecasting model expected
-- Questions about your data to an AI model that runs on your computer with Ollama: `nanuk ask` and the *Questions* tab.
-  Nothing leaves the computer, and models that run elsewhere are refused
 - What is unusual for you: sleep, bedtime, night heart rate, variability and steps compared with your own past, in
   `nanuk advice` and in the web app
 - A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and

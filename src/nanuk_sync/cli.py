@@ -11,7 +11,22 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, ask, backup, bluetooth, data, encryption, heart, i18n, report, routes, settings, trends, wire
+from . import (
+    __version__,
+    answers,
+    ask,
+    backup,
+    bluetooth,
+    data,
+    encryption,
+    heart,
+    i18n,
+    report,
+    routes,
+    settings,
+    trends,
+    wire,
+)
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -278,6 +293,21 @@ def cmd_advice(args) -> None:
         print(t("cli.no_advice"))
 
 
+def _print_calculation(result: dict) -> None:
+    """One calculation: the understood line, then the items as `nanuk advice` prints them."""
+    print(result["understood"])
+    for item in result["items"]:
+        print(f"{'!' if item['level'] == 'watch' else '-'} {item['text']}")
+        if item["source"]:
+            print(f"  {item['source']}")
+
+
+def _ask_months(root: Path) -> list[str]:
+    """The months that hold data, newest first: the only months the model may name."""
+    ids = answers.periods(data.days(root), data.sessions(root, i18n.language()), date.today())
+    return [period for period in ids if period not in answers.PERIODS]
+
+
 def cmd_ask(args) -> None:
     if args.models:
         found = ask.models()
@@ -287,16 +317,31 @@ def cmd_ask(args) -> None:
             print(t("cli.ask.model_line", name=model["name"], size=f"{model['size'] / 1e9:.1f}"))
         return
     root = copied_dir(args)
-    if args.facts:
-        print(ask.facts(root))
+    if args.metric is not None or args.measure is not None or args.period is not None:
+        # Without any AI: the person chooses the calculation.
+        if args.metric is None or args.question or args.model or args.prompt:
+            raise ValueError(t("error.request"))
+        if args.metric not in answers.METRICS:
+            raise ValueError(t("error.request"))
+        measure = args.measure or answers.supported(args.metric)[0]
+        if measure not in answers.MEASURES:
+            raise ValueError(t("error.request"))
+        _print_calculation(answers.calculate(root, args.metric, measure, args.period or "last_7_days"))
+        return
+    question = " ".join(args.question)
+    months = _ask_months(root)
+    if args.prompt:
+        print(ask.prompt(question, months))
         return
     print(t("cli.ask.thinking"), file=sys.stderr, flush=True)
-    result = ask.answer(root, " ".join(args.question), args.model)
-    print(result["text"])
+    result = ask.understand(question, months, args.model)
+    for calculation in result["calculations"]:
+        found = answers.calculate(root, calculation["metric"], calculation["measure"], calculation["period"])
+        _print_calculation(found)
+    if not result["calculations"]:
+        print(t("cli.ask.not_measured", metrics=", ".join(answers.labels()["metrics"].values())))
     print(t("cli.ask.model_used", model=result["model"]))
-    print(t("cli.ask.warning"))
-    if result["numbers"]:
-        print(t("cli.ask.numbers", numbers=", ".join(result["numbers"])))
+    print(t("cli.ask.computed"))
 
 
 def cmd_records(args) -> None:
@@ -673,9 +718,12 @@ def parser() -> argparse.ArgumentParser:
     c = command("ask", cmd_ask)
     c.add_argument("question", nargs="*", metavar=t("cli.ask.question"), help=t("cli.help.ask_question"))
     c.add_argument("--model", help=t("cli.help.ask_model"))
+    c.add_argument("--metric", help=t("cli.help.ask_metric"))
+    c.add_argument("--measure", help=t("cli.help.ask_measure"))
+    c.add_argument("--period", help=t("cli.help.ask_period"))
     group = c.add_mutually_exclusive_group()
-    group.add_argument("--facts", action="store_true", help=t("cli.help.ask_facts"))
     group.add_argument("--models", action="store_true", help=t("cli.help.ask_models"))
+    group.add_argument("--prompt", action="store_true", help=t("cli.help.ask_prompt"))
     command("records", cmd_records)
     c = command("report", cmd_report)
     c.add_argument("--month", action="store_true", help=t("cli.help.report_month"))

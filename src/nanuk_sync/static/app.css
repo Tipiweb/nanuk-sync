@@ -121,10 +121,12 @@ input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }
 .ask-question { display: block; width: 100%; max-width: none; margin: 8px 0 12px; resize: vertical; }
-.ask-model, .heart-day { max-width: none; }
-.ask-answer, .ask-facts { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask-facts { font: inherit; }
+.ask-model, .ask-choice, .heart-day { max-width: none; }
+.ask-examples { margin-top: 12px; }
+.ask-menus { margin-top: 24px; }
+.ask-facts { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .ask-received { margin-top: 16px; }
+.ask-result { margin-top: 16px; }
 
 /* The report on paper: light, without the controls, on one or two A4 pages.
    The variables are overridden with their light values, so that the chart fills

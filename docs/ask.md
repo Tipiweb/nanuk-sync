@@ -1,53 +1,52 @@
 # Questions with a local AI model
 
-`nanuk ask` and the web app's *Questions* tab send a question to [Ollama](https://ollama.com) running on the same
-computer. It has been tried on Linux with a real Ollama and a graphics card with 12 GB of memory: the first answer waits for the
-model to load, the next ones took a few seconds.
+`nanuk ask` and the web app's *Questions* tab answer a question about the copied data in two steps. A local
+model ([Ollama](https://ollama.com), on this computer) only turns the question into one to three calculations —
+a measurement, a calculation and a period, each chosen from a fixed list. Nanuk Sync then computes every figure
+and every judgement itself, from the copied files. The model never sees health data and never writes a word
+that is shown, so it cannot invent a figure. The same three choices are also menus — in the web app, and as
+`nanuk ask --metric METRIC [--measure ...] [--period ...]` — so everything works without any AI, and a misread
+question is corrected with one click.
 
 ## What is sent, and where
 
-Nanuk Sync first builds a plain-text summary in the current language. It contains today's date, the date of the last
-data, recent and usual averages, the advice sentences, up to 14 days with data, and up to 10 sessions. Days include
-only known sleep, bedtime, waking time, interruptions, stages, night heart rate, variability, steps and active minutes.
-Sessions include only their date, sport, duration, distance, average and maximum heart rate, and ascent. Unknown values
-are left out.
+The model receives only: your question, today's date, the names of the measurements, calculations and periods
+(with a short French description of each), and the list of months that hold data. Never a value, never the date
+of a night, never a serial number, a place or a session name.
 
-The summary never includes a serial number, device name, place, coordinate, session name, birth date or weight. Session
-names are not used because people often put places in them. The question itself is sent too, so do not type information
-that you want to keep to yourself.
+The model list comes from `GET http://127.0.0.1:11434/api/tags`, which contains no health data. The request
+goes only to `POST http://127.0.0.1:11434/api/chat`, with `http.client` directly: no proxy, no `OLLAMA_HOST`,
+no redirect; any HTTP status other than 200 is an error, and the request times out after 300 seconds. The
+answer is checked again in Python: every value must be in the lists, duplicates are removed, and a damaged
+answer is an error. `nanuk ask --prompt QUESTION...` prints exactly the messages that would be sent, and sends
+nothing.
 
-The model list comes from `GET http://127.0.0.1:11434/api/tags`, which contains no health data. The summary, question and
-system instructions go only to `POST http://127.0.0.1:11434/api/chat`. The code uses `http.client` directly: it does not
-use `OLLAMA_HOST`, a proxy, another host or a redirect. Any HTTP status other than 200 is an error. The request times out
-after 300 seconds.
+Only local models with completion support are listed; a model with a `remote_host`, a `remote_model` or a
+`cloud` tag is refused, and the local list is checked again immediately before the chat request. Nanuk Sync
+never downloads a model (run `ollama pull NAME` yourself) and keeps no question or answer on disk. Ollama is a
+separate program; its own logs and settings are not controlled by Nanuk Sync.
 
-Nanuk Sync does not write questions, answers or the summary to disk. Ollama is a separate program; its own logs and
-settings are not controlled by Nanuk Sync.
+## What can still go wrong
 
-## Models that are refused
+The model can misread a question: it may choose the wrong measurement, calculation or period. Every result is
+titled by its *understood* line — for example "Sleep · average · May 2026" — so look at that line first. In the
+web app the menus take the first calculation, and one click corrects it; in the terminal,
+`nanuk ask --metric sleep --measure average --period 2026-05` says exactly what to compute.
 
-Only local models with completion support are listed. A model is left out when it has a non-empty `remote_host` or
-`remote_model`, when its tag is `cloud` or ends in `-cloud`, or when its declared capabilities do not include
-`completion`. The default is the largest local model by size.
+Measured on 42 questions in French and English, with the code of this version: `qwen2.5-coder:7b` chose the expected
+calculation for 41 of them and `ministral-3:8b` for 40. The first was about twice as fast on the same computer. These are only
+42 questions, written by the same person who wrote the prompt: they say nothing about how a model will do on your own
+questions.
 
-The local list is checked again immediately before every chat request. A remote, removed or unknown model is refused and
-the question is not sent. Nanuk Sync never downloads a model. To install one yourself, run `ollama pull NAME`; this
-downloads several GB. If Ollama is not running, install and start it using the instructions at <https://ollama.com>.
+When a question compares two periods by name ("better in November than in May?"), both are shown side by side: Nanuk Sync does
+not compute the difference between two periods that do not follow each other.
 
-Use `nanuk ask --models` to list the local models, `nanuk ask --model NAME QUESTION...` to choose one, and
-`nanuk ask --facts` to print exactly the summary that would be sent. `--facts` sends nothing and works without Ollama.
+A result is not medical advice, a diagnosis or a treatment. Ask a qualified health professional about your own
+symptoms.
 
-## Limits
+## Without any AI
 
-To stay within the model's context, the summary is kept under about 14,000 characters. The oldest days are dropped
-first, then the oldest sessions, and the summary says when this happened. Ollama can silently cut off a longer prompt.
-
-A small model makes mistakes and can state false things with confidence. In our first test, one quoted a recommendation of
-10,000 steps that was nowhere in the data; Nanuk Sync pointed the figure out. It can invent a figure, misread a date or draw a
-conclusion that the data does not support. Check every figure and date against the summary shown under *What the AI
-received*. Nanuk Sync lists answer numbers that it cannot match to the summary or question, but this check is only a
-warning aid: it can miss an invented number and can flag a harmless one.
-
-The answer is not medical advice, a diagnosis or a treatment. The instructions tell the model to say when the facts do
-not contain the answer and to suggest a doctor for a worrying or lasting symptom. Ask a qualified health professional
-about your own symptoms.
+`nanuk ask --metric sleep` computes with the first calculation that fits the measurement, over the last 7 days;
+`--measure` and `--period` choose them explicitly. `nanuk ask --models` lists the local models. When Ollama is
+not running, the error says that `--metric` works without AI, and the web app hides the question field and
+shows the menus alone.
