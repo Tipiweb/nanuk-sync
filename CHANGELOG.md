@@ -4,7 +4,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
-- A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro; the texts say so
+- A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
+  nothing else; the texts say so
 
 ## 0.1.0 (2026-12-30)
 

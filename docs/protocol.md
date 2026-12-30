@@ -96,8 +96,9 @@ instead of 1. `TST.BPB`: 2 message {1 text name}, then 6 message {1 uint 3, 2 op
 
 A route may also have an `INSTRU.BPB` with turn by turn instructions; it is not written here.
 A route and a favourite created this way show on the screen of a Grit X Pro (one test). They were not there when we first
-looked, only later the same day; what made them appear is not known. The REMOVE command has not been tried on a watch.
-After that test the watch answered 202 (busy) to every folder listing, while the clock, the battery and `/DEVICE.BPB`
+looked, only later the same day; what made them appear is not known. REMOVE on the files, then on the
+two folders, took them away again (one test): every other route and favourite was unchanged, byte for byte.
+After the import the watch answered 202 (busy) to every folder listing, while the clock, the battery and `/DEVICE.BPB`
 still answered. It answered again hours later, then was busy once more just before it was unplugged. The cause is not known.
 
 `.GZB` files are the same messages compressed with gzip.
