@@ -288,17 +288,22 @@ class PullRefusalTest(unittest.TestCase):
         self.assertEqual(report.copied, [])
 
     def test_the_web_app_shows_the_error(self):
-        """App.sync lets the refusal through: the handler answers 503, not a success."""
+        """A busy watch is an error for the page, never a copy of 0 files."""
         fake = BusyWatch()
         self.addCleanup(fake.close)
         port = Port(fake.path, "Invented Watch", SERIAL)
+        app = App(self.dir)
         with (
             mock.patch.object(device, "BUSY_DELAY", 0),
             mock.patch.object(cli, "find_ports", return_value=[port]),
-            self.assertRaises(StatusError) as caught,
         ):
-            App(self.dir).sync(SERIAL)
-        self.assertEqual(caught.exception.code, 202)
+            app.sync(SERIAL, {})
+            for thread in list(app._threads.values()):
+                thread.join(10)
+        state = app.sync_state(SERIAL)
+        self.assertFalse(state["running"])
+        self.assertIn("202", state["error"])
+        self.assertNotIn("copied", state)
 
 
 class SyncCommandTest(unittest.TestCase):

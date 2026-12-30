@@ -66,10 +66,16 @@
 `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected. On macOS, both live under
 `~/Library/Application Support/nanuk-sync/`: the copies in it, the settings backups in its `backups` folder.
 
+## Copies from the web app
+
+A copy runs in its own thread, because a first one over Bluetooth takes longer than a browser waits for an answer. `POST
+/api/SERIAL/sync` starts it and `GET` tells how far it is, so a page that is loaded again finds it. When the server stops,
+the copy is stopped too and the watch is told that the sync is not completed.
+
 ## Bluetooth
 
-`cli.choose_port` asks `bluetooth.find_ports()` only for `nanuk sync --bluetooth`: nothing connects to a watch over
-Bluetooth by itself. `bluetooth.py` holds a D-Bus client of its own, because Python's standard library has none: it
+Nothing connects to a watch over Bluetooth by itself: only `nanuk sync --bluetooth` and the button of the web app do. The
+web app asks BlueZ which watches are paired, near or not, and lets the cable win: it is faster and sets the clock. `bluetooth.py` holds a D-Bus client of its own, because Python's standard library has none: it
 makes the few calls that BlueZ needs, and receives the two sockets that carry the packets. BlueZ and the computer's
 settings do the pairing. The link refuses any request but a read. Around the reads, `open_link` sends the messages that
 announce a sync and end it. They are constants, because a message close to them resets the watch. The sync is ended as

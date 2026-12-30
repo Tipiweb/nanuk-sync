@@ -41,13 +41,11 @@ button, .button {
 button:disabled { opacity: .5; cursor: default; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-nav { display: flex; align-items: center; justify-content: space-between; gap: 4px; border-bottom: 1px solid var(--grid); margin-bottom: 20px; }
+nav { border-bottom: 1px solid var(--grid); margin-bottom: 20px; }
 #tabs { display: flex; gap: 4px; overflow-x: auto; }
-#language { max-width: 130px; }
 footer { margin-top: 32px; font-size: 13px; }
 nav button { border: 0; background: none; color: var(--muted); border-radius: 0; padding: 10px 12px; border-bottom: 2px solid transparent; }
 @media (max-width: 560px) {
-  nav { flex-wrap: wrap-reverse; justify-content: flex-end; }
   nav button { padding: 10px 8px; }
   #tabs { gap: 0; }
 }
@@ -111,6 +109,7 @@ svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nu
 #tooltip strong { font-variant-numeric: tabular-nums; margin-right: 6px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 4px 32px; }
 .fields label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
+.fields select { max-width: 60%; }
 .fields span.unit { color: var(--muted); font-size: 13px; }
 input, select, textarea {
   font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis);

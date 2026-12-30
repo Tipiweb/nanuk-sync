@@ -22,8 +22,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 from fake import FakeLoop, FakeWatch, clock, date, local, packed
 
-from nanuk_sync import cli, i18n, wire
-from nanuk_sync.device import Port
+from nanuk_sync import bluetooth, cli, i18n, wire
+from nanuk_sync.device import Port, Watch
 from nanuk_sync.web import serve
 
 DAYS = 200
@@ -199,10 +199,13 @@ def main():
         Port(FakeWatch(watch_files(rng, today)).path, "Demo watch", "DEMO0001"),
         Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),
     ]
+    paired = [Port(FakeWatch(watch_files(rng, today)).path, "Demo wireless", "DEMO0003", bluetooth=True)]
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.dict(os.environ, XDG_STATE_HOME=f"{directory}/state"),
         mock.patch.object(cli, "find_ports", lambda: ports),
+        mock.patch.object(bluetooth, "find_ports", lambda: paired),
+        mock.patch.object(cli, "open_watch", lambda port: Watch(port.path, port.hid)),
     ):
         try:
             serve(Path(directory) / "data", args.http_port, not args.no_browser)

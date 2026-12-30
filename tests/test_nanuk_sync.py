@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -21,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fake import FakeLoop, FakeWatch, clock, local, packed, session_files
 
 import nanuk_sync
-from nanuk_sync import backup, cli, data, device, export, i18n, settings, trends, wire
+from nanuk_sync import backup, bluetooth, cli, data, device, export, i18n, settings, trends, wire
 from nanuk_sync.device import DeviceError, Port, StatusError, Watch
 from nanuk_sync.sync import pull
 from nanuk_sync.web import App, Handler, make_server
@@ -822,6 +823,7 @@ class WebTest(Base):
         self.addCleanup(self.fake.close)
         ports = [Port(self.fake.path, "Fake", "AAA")]
         self.enterContext(mock.patch.object(cli, "find_ports", lambda: ports))
+        self.enterContext(mock.patch.object(bluetooth, "find_ports", list))  # no real D-Bus in the tests
         (self.dir / "copy/BBB/U").mkdir(parents=True)  # a second device, not connected
         self.app = App(self.dir / "copy")
         self.server = make_server(self.app, 0)
@@ -848,6 +850,18 @@ class WebTest(Base):
         response, body = self.request("POST", path, json.dumps(value), **{"Content-Type": "application/json"})
         return response.status, json.loads(body)
 
+    def sync(self, serial):
+        """Post a sync, then poll GET until the copy ends (10 s at most). Return the final state."""
+        status, state = self.post(f"/api/{serial}/sync", {})
+        self.assertEqual(status, 200)
+        deadline = time.monotonic() + 10
+        while state["running"]:
+            if time.monotonic() > deadline:
+                self.fail("the copy did not end in 10 s")
+            time.sleep(0.05)
+            state = json.loads(self.request("GET", f"/api/{serial}/sync")[1])
+        return state
+
     def test_access(self):
         self.assertEqual(self.request("GET", "/api/AAA/history")[0].status, 200)
         self.assertEqual(self.request("GET", "/api/AAA/history", Cookie="")[0].status, 403)
@@ -871,8 +885,8 @@ class WebTest(Base):
         self.assertEqual(json.loads(self.request("GET", "/api/app")[1])["languages"], i18n.languages())
 
     def test_sync_then_browse(self):
-        status, result = self.post("/api/AAA/sync", {})
-        self.assertEqual((status, result["copied"]), (200, 8))
+        result = self.sync("AAA")
+        self.assertEqual(result["copied"], 8)
         history = json.loads(self.request("GET", "/api/AAA/history")[1])
         session_id = history["sessions"][0]["id"]
         detail = json.loads(self.request("GET", f"/api/AAA/session/{session_id}")[1])
@@ -888,7 +902,7 @@ class WebTest(Base):
 
     def test_backup(self):
         self.assertEqual(self.request("GET", "/backup.zip", Cookie="")[0].status, 403)
-        self.post("/api/AAA/sync", {})
+        self.sync("AAA")
         response, body = self.request("GET", "/backup.zip")
         self.assertEqual((response.status, response.getheader("Content-Type")), (200, "application/zip"))
         self.assertRegex(response.getheader("Content-Disposition"), r'filename="nanuk-sync-[\d-]+\.zip"')
@@ -907,7 +921,7 @@ class WebTest(Base):
                 self.assertEqual(self.request("POST", "/api/restore", sent, **{"Content-Type": kind})[0].status, status)
 
     def test_devices_are_kept_apart(self):
-        self.post("/api/AAA/sync", {})
+        self.sync("AAA")
         devices = json.loads(self.request("GET", "/api/devices")[1])
         self.assertEqual([(d["serial"], d["connected"]) for d in devices], [("AAA", True), ("BBB", False)])
         self.assertEqual(json.loads(self.request("GET", "/api/BBB/history")[1]), {"sessions": [], "days": []})

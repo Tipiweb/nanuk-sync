@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import contextvars
 import hmac
 import json
 import re
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
+import time
 import webbrowser
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date, datetime
 from http.cookies import SimpleCookie
@@ -19,11 +23,25 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, answers, ask, backup, cli, data, encryption, heart, i18n, report, settings, trends, wire
-from .device import DeviceError
+from . import (
+    __version__,
+    answers,
+    ask,
+    backup,
+    bluetooth,
+    cli,
+    data,
+    encryption,
+    heart,
+    i18n,
+    report,
+    settings,
+    trends,
+    wire,
+)
+from .device import DeviceError, Port
 from .export import FORMATS
 from .i18n import t
-from .sync import pull
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -31,7 +49,13 @@ STATIC = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 UPLOAD_MAX = 2 << 30
+# Seconds that a request waits for the end of a conversation with a device. A copy can last minutes.
+PATIENCE = 15
 COLUMNS = ("elapsed", "hr", "altitude", "speed", "lat", "lon")
+
+
+class _Stopped(Exception):
+    """Raised in the progress callback once App.stop() has been called."""
 
 
 class App:
@@ -39,34 +63,131 @@ class App:
         self.root = root
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()  # one conversation with a device at a time
+        self._jobs_lock = threading.Lock()  # protects _jobs and _threads; never held while talking to a watch
+        self._jobs: dict[str, dict] = {}  # the state of the last copy of each serial
+        self._threads: dict[str, threading.Thread] = {}
+        self._stopping = threading.Event()
+
+    @contextmanager
+    def quiet(self):
+        """No conversation with a device meanwhile. Say so during a long copy, rather than let the page wait."""
+        if not self.lock.acquire(timeout=PATIENCE):
+            raise DeviceError(t("error.copying"))
+        try:
+            yield
+        finally:
+            self.lock.release()
 
     def devices(self) -> list[dict]:
-        """Every device that is connected or has been copied."""
+        """Every device that is connected, paired or has been copied."""
         names = data.devices(self.root)
         ports = {p.serial: p for p in cli.find_ports()}
+        try:
+            paired = {p.serial: p for p in bluetooth.find_ports()}
+        except DeviceError:
+            paired = {}  # another platform or no BlueZ: no Bluetooth watch, never an error for the page
+        with self._jobs_lock:
+            syncing = {serial for serial, state in self._jobs.items() if state["running"]}
         out = []
-        for serial in sorted({*names, *ports}):
-            port = ports.get(serial)
-            item = {"serial": serial, "name": names.get(serial) or port.product, "connected": port is not None}
-            if port:
+        for serial in sorted({*names, *ports, *paired}):
+            port, ble = ports.get(serial), paired.get(serial)
+            item = {
+                "serial": serial,
+                "name": names.get(serial) or (port or ble).product,
+                "copied": serial in names,
+                "connected": port is not None,
+                "bluetooth": ble is not None,
+                "syncing": serial in syncing,
+            }
+            if port and self.lock.acquire(blocking=False):
+                # Never wait for a copy here: a first Bluetooth copy takes seven minutes.
                 try:
-                    with self.lock, cli.open_watch(port) as watch:
+                    with cli.open_watch(port) as watch:
                         item["battery"] = watch.battery()
                         item["clock"] = watch.clock().isoformat()
                 except (DeviceError, wire.WireError) as e:
                     item["error"] = cli.explain(e)
+                finally:
+                    self.lock.release()
             out.append(item)
         return out
 
-    def sync(self, serial: str) -> dict:
-        port = cli.choose_port(serial)
-        with self.lock, cli.open_watch(port) as watch:
-            report = pull(watch, data.device_dir(self.root, port.serial))
-            drift, zone_only = cli.fix_clock(watch)
-        return {"copied": len(report.copied), "drift": round(drift), "zone": zone_only}
+    def sync(self, serial: str, body) -> dict:
+        """Start a copy in the background and answer at once with its state."""
+        if (
+            not isinstance(body, dict)
+            or set(body) - {"bluetooth"}
+            or not isinstance(body.get("bluetooth", False), bool)
+        ):
+            raise ValueError(t("error.request"))
+        over_bluetooth = body.get("bluetooth", False)
+        # Found in the request, not in the thread: an absent watch is a 503 at once.
+        port = cli.choose_port(serial, over_bluetooth)
+        with self._jobs_lock:
+            state = self._jobs.get(serial)
+            if state is not None and state["running"]:
+                return dict(state)  # a copy of this serial already runs: start nothing
+            state = {"running": True, "bluetooth": over_bluetooth, "files": 0}
+            self._jobs[serial] = state  # only the last copy of each serial is kept
+            # The copy runs in the context of the request, so that its texts are in the request's language.
+            context = contextvars.copy_context()
+            thread = threading.Thread(target=context.run, args=(self._copy, serial, port, state), daemon=True)
+            self._threads[serial] = thread
+            thread.start()
+            return dict(state)
+
+    def sync_state(self, serial: str) -> dict:
+        """The state of the last copy of this serial, or {"running": False} when there was none."""
+        with self._jobs_lock:
+            state = self._jobs.get(serial)
+            return dict(state) if state is not None else {"running": False}
+
+    def _copy(self, serial: str, port: Port, state: dict) -> None:
+        """Copy one device in the background; every exception ends in the state, never leaving it running."""
+
+        def progress(path: str) -> None:
+            if self._stopping.is_set():
+                raise _Stopped
+            with self._jobs_lock:
+                state["files"] += 1
+
+        end = {}
+        try:
+            with self.lock:  # one conversation with a device at a time
+                if self._stopping.is_set():
+                    raise _Stopped  # stop() came while this thread waited for the lock: start no copy
+                report, checked, _ = cli.sync_port(port, self.root, progress=progress)
+            drift, zone = checked if checked is not None else (None, None)
+            end = {
+                "copied": len(report.copied),
+                "refused": len(report.refused),
+                "drift": round(drift) if drift is not None else None,
+                "zone": zone,
+            }
+        except _Stopped:
+            pass  # the server is stopping: the copy is neither done nor failed
+        except (DeviceError, wire.WireError, OSError) as e:
+            end = {"error": cli.explain(e)}
+        except Exception as e:  # noqa: BLE001 - the page must be told, whatever it is
+            end = {"error": str(e) or type(e).__name__}
+        finally:
+            # Even a failure inside the handlers above must not leave the state running.
+            with self._jobs_lock:
+                state.update(end)
+                state["running"] = False
+                self._threads.pop(serial, None)
+
+    def stop(self) -> None:
+        """Ask the running copies to stop, then join their threads, 10 seconds at most in total."""
+        self._stopping.set()
+        deadline = time.monotonic() + 10
+        with self._jobs_lock:
+            threads = list(self._threads.values())
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
 
     def settings(self, serial: str) -> list[dict]:
-        with self.lock, cli.open_watch(cli.choose_port(serial)) as watch:
+        with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
             values = settings.read_all(watch)
         items = [
             {
@@ -83,7 +204,7 @@ class App:
     def change(self, serial: str, changes) -> dict:
         if not isinstance(changes, dict) or not all(isinstance(v, str) for v in changes.values()):
             raise settings.SettingError(t("error.request"))
-        with self.lock, cli.open_watch(cli.choose_port(serial)) as watch:
+        with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
             return {"changed": [asdict(c) for c in settings.change(watch, changes)]}
 
     def history(self, serial: str) -> dict:
@@ -192,14 +313,14 @@ class App:
         if value is not None and not isinstance(value, str):
             raise ValueError(t("error.request"))
         day = data.parse_start(value) if value is not None else None
-        with self.lock:  # not during a copy
+        with self.quiet():
             data.set_start_date(root, day)
         return {"start": day.isoformat() if day else None}
 
     def restore(self, source: Path) -> dict:
         if encryption.is_encrypted(source):
             raise backup.BackupError(t("error.encrypted_web"))
-        with self.lock:  # not during a copy
+        with self.quiet():
             return asdict(backup.restore(source, self.root))
 
     def _session(self, serial: str, session_id: str):
@@ -304,9 +425,9 @@ class Handler(BaseHTTPRequestHandler):
         with tempfile.TemporaryDirectory(prefix="nanuk-sync-") as directory:
             target = Path(directory) / backup.default_name(datetime.now())
             try:
-                with self.app.lock:  # not during a copy
+                with self.app.quiet():
                     backup.create(self.app.root, target)
-            except (ValueError, OSError) as e:
+            except (ValueError, OSError, DeviceError) as e:
                 self._error(400 if isinstance(e, ValueError) else 503, str(e))
                 return
             name = f'attachment; filename="{target.name}"'
@@ -340,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             name, content_type = STATIC[url.path]
             self._send(200, files(__package__).joinpath("static", name).read_bytes(), content_type)
         elif url.path == "/api/app":
-            self._json({"version": __version__, "languages": i18n.languages()})
+            self._json({"version": __version__, "languages": i18n.languages(), "bluetooth": sys.platform == "linux"})
         elif url.path == "/api/texts":
             self._json(i18n.catalog(i18n.language()))
         elif url.path == "/api/devices":
@@ -365,6 +486,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.heart_expected, m[1], m[2])
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
             self._run(self.app.start_date, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
+            self._run(self.app.sync_state, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.settings, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/session/([\d-]+)", path):
@@ -410,7 +533,7 @@ class Handler(BaseHTTPRequestHandler):
         elif m := re.fullmatch(r"/api/([^/]+)/answer", path):
             self._run(self.app.answer, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
-            self._run(self.app.sync, m[1])
+            self._run(self.app.sync, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.change, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
@@ -441,5 +564,8 @@ def serve(root: Path, http_port: int, browser: bool) -> None:
     print(f"{address}\n{t('cli.stop')}", flush=True)
     if browser:
         webbrowser.open(address)
-    with server:
-        server.serve_forever()
+    try:
+        with server:
+            server.serve_forever()
+    finally:
+        app.stop()

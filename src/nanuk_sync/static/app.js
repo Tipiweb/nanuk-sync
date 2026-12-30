@@ -384,7 +384,7 @@ function table(parent, columns, items) {
 // -- views -----------------------------------------------------------------
 
 const EMPTY = { sessions: [], days: [] };
-let devices = [], serial = null, history = EMPTY, current = "overview", request = 0;
+let devices = [], serial = null, history = EMPTY, current = "overview", request = 0, busy = false;
 
 function tile(parent, name, value, note) {
   const box = add(parent, "div");
@@ -1045,13 +1045,45 @@ async function showStartDate(page) {
   clear.onclick = () => send(null, "web.start_cleared");
 }
 
+/** What belongs to this app and not to the watch: it is there without a watch too. */
+function showApp(page) {
+  const card = add(page, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.app") });
+  const fields = add(card, "div", { className: "fields" });
+  const restart = () => {
+    sessionStorage.setItem("tab", "settings"); // come back here
+    location.reload();
+  };
+  const choice = (key, values, value, change) => {
+    const label = add(fields, "label", {}, add(null, "span", { textContent: t(key) }));
+    const list = add(label, "select");
+    for (const [id, text] of Object.entries(values)) add(list, "option", { value: id, textContent: text });
+    list.value = value;
+    list.onchange = () => change(list.value);
+  };
+  choice("web.language", about.languages, lang, value => {
+    localStorage.setItem("language", value);
+    restart();
+  });
+  if (!about.bluetooth) return;
+  const routes = { auto: t("web.route.auto"), usb: t("web.route.usb") };
+  choice("web.route", routes, cableOnly() ? "usb" : "auto", value => {
+    localStorage.setItem("route", value);
+    restart();
+  });
+  const paired = devices.some(d => d.bluetooth);
+  add(card, "p", { className: "muted small", textContent: t(paired ? "web.bluetooth_note" : "web.bluetooth_pair") });
+}
+
 async function showSettings(page) {
+  showApp(page);
   const view = add(page, "div");
   showBackup(page);
   const mine = request;
   if (serial) await showStartDate(page);
   if (mine !== request) return;
-  if (!device()?.connected) return empty(view, "web.offline").classList.add("spaced");
+  if (!device()?.connected) return empty(view, "web.settings_offline").classList.add("spaced");
+  if (busy) return empty(view, "web.settings_busy").classList.add("spaced"); // shown again when the copy ends
   const found = await api(`${base()}/settings`);
   if (mine !== request) return;
   if (!found.length) return empty(view, "web.no_settings").classList.add("spaced");
@@ -1125,10 +1157,13 @@ function select(tab) {
 
 const device = () => devices.find(d => d.serial === serial);
 const base = () => `/api/${encodeURIComponent(serial)}`;
+const cableOnly = () => localStorage.getItem("route") === "usb";
+/** The cable is faster, and the only way to set the clock: Bluetooth is for a watch that is not plugged in. */
+const wireless = d => !!d?.bluetooth && !d.connected && !cableOnly();
 
 async function refresh() {
   try {
-    devices = await api("/api/devices");
+    devices = (await api("/api/devices")).filter(d => d.connected || d.copied || wireless(d));
   } catch (e) {
     $("watch").textContent = e.message;
     return;
@@ -1139,32 +1174,60 @@ async function refresh() {
   list.replaceChildren(...devices.map(d => add(null, "option", { value: d.serial, textContent: `${d.name} (${d.serial})` })));
   list.value = serial;
   const d = device();
-  const parts = !d?.connected ? [t("web.offline")] : d.error ? [d.error] : [
+  const parts = !d?.connected ? [t(wireless(d) ? "web.wireless" : "web.offline")] : d.error ? [d.error] : [
     devices.length < 2 && d.name, d.battery != null && t("web.battery", { percent: d.battery }),
     d.clock && t("web.clock", { time: `${fullDay(d.clock)}, ${time(d.clock)}` }),
   ];
   $("watch").textContent = parts.filter(Boolean).join(" · ");
-  $("sync").disabled = !d?.connected || busy;
+  showSync();
+  if (d?.syncing && !busy) follow({ running: true, files: 0 }); // started before this page was loaded
+}
+function showSync() {
+  const d = device();
+  $("device").disabled = busy;
+  $("sync").disabled = busy || !(d?.connected || wireless(d));
+  if (!busy) $("sync").textContent = t(wireless(d) ? "web.sync_bluetooth" : "web.sync");
+}
+/** Show a copy that runs on the computer until it ends. A first copy over Bluetooth takes minutes. */
+async function follow(state) {
+  busy = true;
+  showSync();
+  try {
+    while (state.running) {
+      $("sync").textContent = t("web.syncing", { n: state.files });
+      if (state.bluetooth) $("watch").textContent = t("web.syncing_bluetooth");
+      await new Promise(done => setTimeout(done, 1000));
+      state = await api(`${base()}/sync`);
+    }
+    busy = false;
+    await reload(); // after a failure too: the files copied before it are kept
+    if (state.error) throw new Error(state.error);
+    const { copied, drift, zone } = state;
+    const fixed = drift == null ? t("web.clock_unknown") : zone ? t("web.zone_fixed")
+      : Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
+    say(t("web.synced", { n: copied }) + " " + fixed);
+  } catch (e) { say(e.message, true); }
+  busy = false;
+  showSync();
+  refresh();
 }
 async function reload() {
   history = serial ? await api(`${base()}/history`) : EMPTY;
   await select(current);
 }
 
-let busy = false;
-$("sync").textContent = t("web.sync");
 $("sync").onclick = async () => {
-  busy = $("sync").disabled = $("device").disabled = true;
-  $("sync").textContent = t("web.syncing");
+  busy = true;
+  showSync();
+  let state;
   try {
-    const { copied, drift, zone } = await api(`${base()}/sync`, {});
-    await reload();
-    const fixed = zone ? t("web.zone_fixed") : Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
-    say(t("web.synced", { n: copied }) + " " + fixed);
-  } catch (e) { say(e.message, true); }
-  busy = $("device").disabled = false;
-  $("sync").textContent = t("web.sync");
-  refresh();
+    state = await api(`${base()}/sync`, { bluetooth: wireless(device()) });
+  } catch (e) {
+    busy = false;
+    showSync();
+    return say(e.message, true);
+  }
+  follow(state);
 };
 $("device").setAttribute("aria-label", t("web.device"));
 $("device").onchange = async () => {
@@ -1177,12 +1240,9 @@ for (const tab in TABS) {
   b.dataset.tab = tab;
   b.setAttribute("role", "tab");
 }
-const languageList = $("language");
-languageList.setAttribute("aria-label", t("web.language"));
-languageList.append(...Object.entries(about.languages).map(([value, textContent]) => add(null, "option", { value, textContent, lang: value })));
-languageList.value = lang;
-languageList.onchange = () => { localStorage.setItem("language", languageList.value); location.reload(); };
 $("version").textContent = `Nanuk Sync ${about.version}`;
+if (sessionStorage.getItem("tab") in TABS) current = sessionStorage.getItem("tab");
+sessionStorage.removeItem("tab");
 $("view").textContent = t("web.loading");
 await refresh();
 try { await reload(); } catch (e) { say(e.message, true); }

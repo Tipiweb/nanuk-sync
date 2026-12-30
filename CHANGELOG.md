@@ -14,6 +14,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 - A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
   nothing else; the texts say so
 - A changed alarm time is confirmed on the screen of a Grit X Pro
+- The web app copies over Bluetooth when a paired watch is not plugged in, and shows how far a copy is. The language is now
+  in *Settings*, with a choice to use USB only
 - `nanuk sync --bluetooth` copies from a paired recent watch on Linux, without a dependency. It announces a
   sync, then only reads (experimental: tried with a Grit X Pro only)
 

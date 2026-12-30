@@ -98,7 +98,9 @@ the watch first: close Polar Flow on the phone and turn off its Bluetooth, choos
 then pick the watch in the Bluetooth settings of the computer.
 
 - Nanuk announces a sync to the watch, as Polar Flow does, then only reads: the clock, the settings and the routes still
-  need the cable, and `nanuk auto` and the web app use USB.
+  need the cable, and `nanuk auto` uses USB.
+- In the web app, *Sync* uses the cable when the watch is plugged in, or else Bluetooth when it is paired. *Settings* can
+  keep it to USB.
 - If the watch cannot be reached, open *Pair and sync phone* on it again.
 - If the connection is lost, the files already copied are kept, and the next copy does not read the past days again.
 - The first copy goes through all the days of the watch and takes several minutes. The next copies over Bluetooth look

@@ -100,7 +100,9 @@ Associez d'abord la montre : fermez Polar Flow sur le téléphone et coupez son 
 synchroniser téléphone* sur la montre, puis la montre dans les réglages Bluetooth de l'ordinateur.
 
 - Nanuk annonce une synchronisation à la montre, comme Polar Flow, puis ne fait que lire : l'heure, les réglages et les
-  itinéraires demandent toujours le câble, et `nanuk auto` et l'application web passent par l'USB.
+  itinéraires demandent toujours le câble, et `nanuk auto` passe par l'USB.
+- Dans l'application web, *Synchroniser* passe par le câble si la montre est branchée, sinon par le Bluetooth si elle est
+  associée. *Réglages* permet de rester en USB.
 - Si la montre est injoignable, ouvrez de nouveau *Associer et synchroniser téléphone*.
 - Si la connexion est perdue, les fichiers déjà copiés sont gardés, et la copie suivante ne relit pas les jours passés.
 - La première copie parcourt tous les jours de la montre et prend plusieurs minutes. Les suivantes, en Bluetooth, ne
