@@ -2,8 +2,8 @@
 
 [Français](README.fr.md)
 
-Your Polar watch, over USB, on Linux, without a Polar account and without the cloud. Nanuk is the polar bear in
-Inuktitut.
+Your Polar watch, over USB, on Linux and macOS, without a Polar account and without the cloud. Nanuk is the polar
+bear in Inuktitut.
 
 - copy training sessions, sleep, activity and recovery data from the watch
 - see them in a small web app that runs on your computer, or in the terminal
@@ -11,6 +11,7 @@ Inuktitut.
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
 - keep everything in one verified backup file
 - export sessions to GPX or TCX, and days to CSV
+- import a GPX file as a route on the watches that support it (experimental)
 - set the clock, the alarm, do not disturb, units, weight and more
 
 In English and French. Written in Python (3.11+), with no dependencies.
@@ -27,6 +28,8 @@ In English and French. Written in Python (3.11+), with no dependencies.
 
 ## Install
 
+On Linux:
+
 ```sh
 git clone https://github.com/Tipiweb/nanuk-sync.git
 cd nanuk-sync
@@ -36,6 +39,16 @@ sudo udevadm control --reload-rules
 ```
 
 Then plug the watch in again. The udev rule gives you access to the watch and keeps ModemManager from talking to it.
+
+On a Mac, with Python 3.11 or later (from [python.org](https://www.python.org/downloads/) or `brew install python`):
+
+```sh
+git clone https://github.com/Tipiweb/nanuk-sync.git
+cd nanuk-sync
+pipx install .
+```
+
+There is no udev rule to install on a Mac. The macOS version has not been tried with a real device yet.
 
 ## Use
 
@@ -48,22 +61,31 @@ nanuk days > days.csv
 nanuk advice                    # compare the last days with recommendations and your past
 nanuk records
 nanuk backup                    # save all the copied data in one file
+nanuk start-date 2026-12-31     # ignore the days before this date (nothing is deleted)
 nanuk settings                  # show the settings and their possible values
 nanuk set alarm.time=06:30 alarm.mode=weekdays
+nanuk routes                    # list the routes on the watch
+nanuk import-route walk.gpx     # import a GPX file as a route (experimental)
 ```
 
 `nanuk --help` lists the other commands. The language is the system's; use `--lang en` or `--lang fr` to change it. The
 web app has its own language menu.
 
+Data is kept in `~/.local/share/nanuk-sync` on Linux and in `~/Library/Application Support/nanuk-sync` on a Mac; use
+`--dir` to change it. Each device has its own directory there, named after its serial number, and files deleted from
+the watch are kept. With several devices, add `--device SERIAL` before the command.
 Data is kept in `~/.local/share/nanuk-sync`; use `--dir` to change it. Each device has its own directory there, named
 after its serial number, and files deleted from the watch are kept. With several devices, add `--device SERIAL` before
-the command.
+the command. A start date (`nanuk start-date 2026-12-31`, `nanuk start-date --clear` to remove it, also in the web app
+under *Settings*) hides and skips the days before it, which helps with a watch that had a previous owner: nothing is
+ever deleted, on the watch or on the computer, and a backup still contains everything.
 
 ### Changing settings
 
 `nanuk set` shows the changes and asks before writing. It replaces only the fields you change and keeps everything
 else, including fields it does not know. Before each write the previous file is saved in
-`~/.local/state/nanuk-sync/backups`; after it, the file is read back and compared. To undo a change:
+`~/.local/state/nanuk-sync/backups` on Linux, in the `backups` folder of the data folder on a Mac; after it, the file
+is read back and compared. To undo a change:
 
 ```sh
 nanuk restore ~/.local/state/nanuk-sync/backups/<file>
@@ -71,12 +93,41 @@ nanuk restore ~/.local/state/nanuk-sync/backups/<file>
 
 If you also use Polar Flow, its next sync may replace these settings with its own.
 
+### Routes
+
+On the watches that support them (known: Grit X Pro), `nanuk import-route FILE.gpx` writes a GPX
+track as a route and asks before writing; `nanuk routes` lists them, `nanuk export-route NUMBER -o
+FILE.gpx` writes one back to a file, and `nanuk remove-route NUMBER` removes one after asking.
+Tracks longer than 500 points are simplified, but the length is still the one computed on the
+original track.
+**Experimental**: the watch accepts the files, but that it shows the new route is not confirmed
+yet, and after our first test a Grit X Pro stopped answering some requests, for a reason we do not know.
+
 ### Backups
 
 `nanuk backup` writes one zip file with the data of all your devices and your previous settings, then reads it again to
 check it. `nanuk verify FILE` checks it later, and `nanuk import FILE` brings it back: it adds the files that are missing
-and never replaces an existing one. The web app does the same under *Settings*. Backups are not encrypted: keep them in a
-safe place.
+and never replaces an existing one. The web app does the same under *Settings*. Without encryption options, backups are
+not encrypted: keep them in a safe place.
+
+#### Encrypted backups
+
+Install [age](https://age-encryption.org) (`apt install age` or `brew install age`), then give one or more public
+recipients. This example uses two; replace the invented placeholders with your own public keys:
+
+```sh
+nanuk backup --recipient age1... --recipient age1yubikey1... backup.zip.age
+nanuk verify backup.zip.age --identity key.txt
+nanuk import backup.zip.age --identity key.txt
+```
+
+`--recipients-file FILE` passes a recipient file to `age -R`, and age plugins such as age-plugin-yubikey support
+hardware keys. Never put an `AGE-SECRET-KEY-...` private key on a command line; `--identity` names a file. With no FILE,
+the default encrypted name ends in `.zip.age`. Files are mode 0600 and are never overwritten. The zip is checked before
+encryption, in a private temporary folder that is then removed, as when a backup is decrypted; afterwards only the encrypted file's presence and size are checked, so use `nanuk verify` for a full check.
+With one recipient, Nanuk warns without blocking: losing that key loses the backup. Add a second recipient and keep the
+keys separately. Most encryption tests use a fake `age`; one real-`age` round trip runs when age is installed.
+Hardware-key plugins have not been tested on a real key.
 
 ### Privacy
 
@@ -93,8 +144,15 @@ encrypted.
 | Loop 2 | HID | tested (the first sync takes a few minutes) | clock tested; settings written and read back |
 | Other older devices (Loop, M200, M400, M430, V800...) | HID | should work, untested | should work, untested |
 
+Sleep derived from the activity classes of devices that do not write SLEEPRES (such as the Loop 2) shows sleep and
+interruptions only, without stages; against SLEEPRES on ten nights of one watch it was about 15 to 60 minutes
+longer, and other devices are untested.
+
 Do you have another model? Please [report it](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), whether it works
 or not.
+
+The tests above were made on Linux. On macOS, no device has been tried yet: the serial and HID code is new and has
+only been tested against simulations.
 
 ## Contributing
 

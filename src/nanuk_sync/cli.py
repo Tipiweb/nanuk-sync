@@ -6,10 +6,11 @@ import argparse
 import csv
 import os
 import sys
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, backup, data, i18n, settings, trends, wire
+from . import __version__, backup, data, encryption, i18n, routes, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -19,7 +20,14 @@ CLOCK_TOLERANCE = 2  # seconds
 
 
 def default_dir() -> Path:
-    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    base = os.environ.get("XDG_DATA_HOME")
+    if not base:
+        if sys.platform == "darwin":
+            from . import macos
+
+            base = macos.application_support()
+        else:
+            base = Path.home() / ".local/share"
     return Path(base) / "nanuk-sync"
 
 
@@ -133,6 +141,33 @@ def cmd_days(args) -> None:
         writer.writerow(getattr(day, name) for name in names)
 
 
+def start_dir(args) -> Path:
+    """The device folder of the start date: the connected watch, or the local copy."""
+    ports = [p for p in find_ports() if args.device in (None, p.serial, p.path)]
+    if len(ports) == 1:
+        return data.device_dir(args.dir, ports[0].serial)
+    return copied_dir(args)
+
+
+def cmd_start_date(args) -> None:
+    if args.clear and args.day is not None:
+        raise ValueError(t("error.request"))
+    day = data.parse_start(args.day) if args.day is not None else None
+    root = start_dir(args)
+    if args.clear:
+        data.set_start_date(root, None)
+        print(t("cli.start_cleared", directory=root))
+    elif day:
+        data.set_start_date(root, day)
+        print(t("cli.start_set", day=day.isoformat(), directory=root))
+    else:
+        found = data.start_date(root)
+        if found:
+            print(t("cli.start_shown", day=found.isoformat(), directory=root))
+        else:
+            print(t("cli.start_none", directory=root))
+
+
 def cmd_advice(args) -> None:
     root = copied_dir(args)
     days = data.days(root)
@@ -170,16 +205,42 @@ def _only(found: dict, name: str) -> list[dict]:
 
 
 def cmd_backup(args) -> None:
-    target = args.file or Path(backup.default_name(datetime.now()))
-    print(t("cli.saved", n=backup.create(args.dir, target), file=target))
+    encrypted = bool(args.recipient or args.recipients_file)
+    target = args.file or Path(backup.default_name(datetime.now()) + (".age" if encrypted else ""))
+    if not encrypted:
+        print(t("cli.saved", n=backup.create(args.dir, target), file=target))
+        return
+    encryption.validate_recipients(args.recipient)
+    if os.path.lexists(target):
+        raise encryption.EncryptionError(t("error.exists", file=target))
+    single = encryption.recipient_count(args.recipient, args.recipients_file) == 1
+    with tempfile.TemporaryDirectory(prefix="nanuk-sync-") as directory:
+        source = Path(directory) / "backup.zip"
+        n = backup.create(args.dir, source)
+        size = encryption.encrypt(source, target, args.recipient, args.recipients_file)
+    print(t("cli.saved_encrypted", n=n, file=target, size=size))
+    print(t("cli.encrypted_check"))
+    if single:
+        print(t("cli.one_recipient"), file=sys.stderr)
+
+
+def _use_source(args, action):
+    """Run action on a plain backup or a temporary decrypted copy."""
+    encryption.validate_identities(args.identity)
+    if not encryption.is_encrypted(args.file):
+        return action(args.file)
+    if not args.identity:
+        raise encryption.EncryptionError(t("error.identity_required"))
+    with encryption.decrypt(args.file, args.identity) as source:
+        return action(source)
 
 
 def cmd_verify(args) -> None:
-    print(t("cli.verified", n=backup.check(args.file)))
+    print(t("cli.verified", n=_use_source(args, backup.check)))
 
 
 def cmd_import(args) -> None:
-    result = backup.restore(args.file, args.dir)
+    result = _use_source(args, lambda source: backup.restore(source, args.dir))
     print(t("cli.imported", n=result.added, unchanged=result.unchanged, kept=result.kept))
 
 
@@ -201,10 +262,14 @@ def cmd_settings(args) -> None:
                 print(f"{key:17} {value:12} {name} ({_hint(setting.kind)})")
 
 
+def _ask(key: str = "cli.confirm") -> bool:
+    return input(t(key)).strip().lower() in ("y", "yes", *t("cli.yes").split())
+
+
 def _confirm(changes) -> bool:
     for c in changes:
         print(f"{c.key}: {c.old} -> {c.new}")
-    return input(t("cli.confirm")).strip().lower() in ("y", "yes", *t("cli.yes").split())
+    return _ask()
 
 
 def cmd_set(args) -> None:
@@ -224,6 +289,56 @@ def cmd_set(args) -> None:
 def cmd_restore(args) -> None:
     with open_watch(choose_port(args.device)) as watch:
         print(t("cli.restored", file=settings.restore(watch, args.backup)))
+
+
+def _route_line(route: routes.Route) -> str:
+    points = t("cli.route_points", n=len(route.points))
+    return f"{route.number:>4}  {route.name}  {route.length / 1000:.2f} km  {points}"
+
+
+def cmd_routes(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        found = routes.list_routes(watch)
+    if not found:
+        print(t("cli.routes_empty"))
+        return
+    for route in found:
+        print(_route_line(route))
+
+
+def cmd_import_route(args) -> None:
+    route = routes.read_gpx(args.file, args.name)
+    points = routes.simplify(route.points)
+    shown = t("cli.route_points", n=len(points))
+    print(t("cli.route_preview", name=route.name, km=f"{route.length / 1000:.2f}", points=shown))
+    print(t("cli.route_warning"), file=sys.stderr)
+    if not args.yes and not _ask():
+        return
+    with open_watch(choose_port(args.device)) as watch:
+        stored = routes.add_route(watch, route)
+    print(t("cli.route_added", n=stored.number))
+
+
+def cmd_export_route(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        route = routes.get_route(watch, args.number)
+    try:
+        with open(args.output, "xb") as f:  # never replace an existing file
+            f.write(routes.to_gpx(route))
+    except FileExistsError:
+        raise routes.RouteError(t("error.exists", file=args.output)) from None
+    print(args.output)
+
+
+def cmd_remove_route(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        route = routes.get_route(watch, args.number)
+        print(_route_line(route))
+        if not _ask("cli.confirm_remove"):
+            return
+        routes.remove_route(watch, args.number)
+    print(t("cli.route_removed", n=args.number))
+    print(t("cli.backup", directory=settings.backup_dir()))
 
 
 def cmd_clock(args) -> None:
@@ -288,20 +403,67 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("-f", "--format", choices=FORMATS, default="gpx", help=t("cli.help.format"))
     c.add_argument("-o", "--output", type=Path, default=Path("."), help=t("cli.help.output"))
     command("days", cmd_days)
+    # Written out: the text check must see the help key as a plain string.
+    c = sub.add_parser("start-date", help=t("cli.help.start_date"), description=t("cli.help.start_date"))
+    c.set_defaults(function=cmd_start_date)
+    c.add_argument("day", nargs="?", metavar=t("cli.date"), help=t("cli.help.start_day"))
+    c.add_argument("--clear", action="store_true", help=t("cli.help.start_clear"))
     command("advice", cmd_advice)
     command("records", cmd_records)
     c = command("backup", cmd_backup)
     c.add_argument("file", nargs="?", type=Path, help=t("cli.help.backup_file"))
+    c.add_argument(
+        "--recipient",
+        action="append",
+        default=[],
+        metavar=t("cli.recipient"),
+        help=t("cli.help.recipient"),
+    )
+    c.add_argument(
+        "--recipients-file",
+        type=Path,
+        metavar=t("cli.recipients_file"),
+        help=t("cli.help.recipients_file"),
+    )
     c = command("verify", cmd_verify)
     c.add_argument("file", type=Path, help=t("cli.help.backup_source"))
+    c.add_argument(
+        "--identity",
+        action="append",
+        default=[],
+        type=Path,
+        metavar=t("cli.identity"),
+        help=t("cli.help.identity"),
+    )
     c = command("import", cmd_import)
     c.add_argument("file", type=Path, help=t("cli.help.backup_source"))
+    c.add_argument(
+        "--identity",
+        action="append",
+        default=[],
+        type=Path,
+        metavar=t("cli.identity"),
+        help=t("cli.help.identity"),
+    )
     command("settings", cmd_settings)
     c = command("set", cmd_set)
     c.add_argument("change", nargs="+", metavar=t("cli.pair"))
     c.add_argument("-y", "--yes", action="store_true", help=t("cli.help.yes"))
     c = command("restore", cmd_restore)
     c.add_argument("backup", type=Path, help=t("cli.help.settings_backup"))
+    command("routes", cmd_routes)
+    c = sub.add_parser("import-route", help=t("cli.help.import_route"), description=t("cli.help.import_route"))
+    c.set_defaults(function=cmd_import_route)
+    c.add_argument("file", type=Path, help=t("cli.help.gpx_file"))
+    c.add_argument("--name", help=t("cli.help.name"))
+    c.add_argument("-y", "--yes", action="store_true", help=t("cli.help.yes"))
+    c = sub.add_parser("export-route", help=t("cli.help.export_route"), description=t("cli.help.export_route"))
+    c.set_defaults(function=cmd_export_route)
+    c.add_argument("number", type=int, metavar=t("cli.route_number"), help=t("cli.help.route_number"))
+    c.add_argument("-o", "--output", type=Path, required=True, help=t("cli.help.gpx_output"))
+    c = sub.add_parser("remove-route", help=t("cli.help.remove_route"), description=t("cli.help.remove_route"))
+    c.set_defaults(function=cmd_remove_route)
+    c.add_argument("number", type=int, metavar=t("cli.route_number"), help=t("cli.help.route_number"))
     c = command("clock", cmd_clock)
     c.add_argument("--set", action="store_true", help=t("cli.help.set_clock"))
     c = command("ls", cmd_ls)

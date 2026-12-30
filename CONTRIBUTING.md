@@ -36,10 +36,12 @@ start.
 
 ## Change the code
 
+Using a coding agent is fine: give it [AGENTS.md](AGENTS.md), and check its work yourself before you open a pull request.
+
 [docs/architecture.md](docs/architecture.md) shows where things are. A few rules keep the project safe and small:
 
 - **No dependencies** at run time: only Python's standard library, and no external resource in the web app.
-- **Writing to a watch** goes through `settings.write_checked()` or `Watch.set_clock()`. A new writable file or query
+- **Writing to a watch** goes through `settings.write_checked()`, `Watch.set_clock()` or `routes.add_route()`. A new writable file or query
   needs a test on a real device, described in the pull request.
 - **Unknown fields are kept.** Never rebuild a file from the fields we know.
 - **Texts** shown to people come from `locales/`, never from the code.

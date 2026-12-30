@@ -152,6 +152,8 @@ def _sleep_advice(nights: list[Day], end: date, years: int | None) -> list[Advic
         text = t(f"advice.regularity.{key}", n=len(month), spread=spread)
         out.append(Advice("regularity", level, text, SOURCES["regularity"]))
 
+    if any(d.deep_minutes is None for d in recent):
+        return out  # from activity classes: too rough to count the interruptions
     share = round(fmean(efficiency(d) for d in recent))
     level, key = ("watch", "low") if share < EFFICIENCY else ("good", "high")
     text = t(f"advice.efficiency.{key}", share=share, wanted=EFFICIENCY)

@@ -9,6 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
@@ -425,7 +426,7 @@ class TrendsTest(Base):
 
     def night(self, ago, minutes=440, start="22:30", awake=20, hr=50, hrv=60):
         values = {"sleep_minutes": minutes, "awake_minutes": awake, "sleep_start": start}
-        return self.day(ago, night_hr=hr, night_hrv=hrv, **values)
+        return self.day(ago, night_hr=hr, night_hrv=hrv, deep_minutes=60, **values)
 
     def advice(self, days):
         days = sorted(days, key=lambda d: d.date)
@@ -459,6 +460,8 @@ class TrendsTest(Base):
         self.assertEqual(self.level([self.night(ago, 420) for ago in range(6)], "duration"), "good")
         self.assertEqual(self.advice([self.night(0), self.night(1)])["sleep"][0], "info")
         self.assertEqual(self.level([self.night(ago, awake=90) for ago in range(6)], "efficiency"), "watch")
+        rough = [replace(self.night(ago), deep_minutes=None) for ago in range(6)]  # a device without stages
+        self.assertNotIn("efficiency", self.advice(rough))
         self.assertEqual(self.advice([]), {})
 
     def test_bedtimes_around_midnight(self):

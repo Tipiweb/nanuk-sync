@@ -18,7 +18,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, backup, cli, data, i18n, settings, trends, wire
+from . import __version__, backup, cli, data, encryption, i18n, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -109,7 +109,24 @@ class App:
     def night(self, serial: str, day: str) -> dict | None:
         return data.night(data.device_dir(self.root, serial), day)
 
+    def start_date(self, serial: str, change=None) -> dict:
+        root = data.device_dir(self.root, serial)
+        if change is None:
+            found = data.start_date(root)
+            return {"start": found.isoformat() if found else None}
+        if not isinstance(change, dict) or set(change) != {"start"}:
+            raise ValueError(t("error.request"))
+        value = change["start"]
+        if value is not None and not isinstance(value, str):
+            raise ValueError(t("error.request"))
+        day = data.parse_start(value) if value is not None else None
+        with self.lock:  # not during a copy
+            data.set_start_date(root, day)
+        return {"start": day.isoformat() if day else None}
+
     def restore(self, source: Path) -> dict:
+        if encryption.is_encrypted(source):
+            raise backup.BackupError(t("error.encrypted_web"))
         with self.lock:  # not during a copy
             return asdict(backup.restore(source, self.root))
 
@@ -263,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.overview, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/night/([\d-]+)", path):
             self._run(self.app.night, m[1], m[2])
+        elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
+            self._run(self.app.start_date, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.settings, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/session/([\d-]+)", path):
@@ -307,6 +326,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.sync, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.change, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
+            self._run(self.app.start_date, m[1], body)
         else:
             self._error(404, t("error.not_found"))
 

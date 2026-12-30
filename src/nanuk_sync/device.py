@@ -20,6 +20,9 @@ Older devices (Loop, M400, V800...) use HID reports of 64 bytes:
 
 A message ends with an extra zero byte, which counts in the payload length.
 Each packet flagged "more" is acknowledged with its number.
+
+On macOS, macos.py finds the devices and opens them; the protocol code in
+this module is shared, only the transports differ.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import fcntl
 import glob
 import os
 import select
+import sys
 import termios
 import time
 import tty
@@ -91,9 +95,9 @@ def _date_time(value: datetime) -> list[wire.Field]:
     ]
 
 
-def system_datetime(value: datetime) -> list[wire.Field]:
-    """PbSystemDateTime: UTC time, marked as trusted."""
-    return [*_date_time(value.astimezone(UTC)), wire.uint(3, 1)]
+def system_datetime(value: datetime, trusted: int = 1) -> list[wire.Field]:
+    """PbSystemDateTime: UTC time and its trusted mark."""
+    return [*_date_time(value.astimezone(UTC)), wire.uint(3, trusted)]
 
 
 @dataclass
@@ -128,6 +132,11 @@ def _usb_port(device: str, usb: str, hid: bool) -> Port:
 
 
 def find_ports() -> list[Port]:
+    """The connected watches, as serial ports and HID devices."""
+    if sys.platform == "darwin":
+        from . import macos
+
+        return macos.find_ports()
     ports = []
     for device in sorted(glob.glob("/sys/class/tty/ttyACM*")):
         usb = os.path.dirname(os.path.realpath(f"{device}/device"))
@@ -142,22 +151,39 @@ def find_ports() -> list[Port]:
 
 
 class _Link:
-    """An open device file, with time limits."""
+    """An open device, with time limits."""
 
-    def __init__(self, path: str, timeout: float):
+    def __init__(self, timeout: float):
         self.timeout = timeout
         self.notifications: list[bytes] = []
         self._buffer = bytearray()
+
+    def close(self) -> None:
+        pass
+
+    def exchange(self, message: bytes) -> bytes:
+        raise NotImplementedError
+
+
+class _FileLink(_Link):
+    """A device opened as a file: a serial port or a hidraw node."""
+
+    def __init__(self, path: str, timeout: float):
+        super().__init__(timeout)
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError as e:
             raise DeviceError(t("error.open", path=path, reason=e.strerror)) from e
         try:
-            fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._lock()
             self._prepare()
         except (OSError, termios.error) as e:
             os.close(self._fd)
             raise DeviceError(t("error.use", path=path, reason=e)) from e
+
+    def _lock(self) -> None:
+        """Keep another process from talking to the watch at the same time."""
+        fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def _prepare(self) -> None:
         pass
@@ -194,11 +220,8 @@ class _Link:
         del self._buffer[:size]
         return data
 
-    def exchange(self, message: bytes) -> bytes:
-        raise NotImplementedError
 
-
-class _SerialLink(_Link):
+class _SerialLink(_FileLink):
     def _prepare(self) -> None:
         self._notification = bytearray()
         tty.setraw(self._fd)
@@ -248,15 +271,27 @@ class _SerialLink(_Link):
             self._write(ASK_MORE)
 
 
-class _HidLink(_Link):
+class _HidLink(_FileLink):
+    """The 64-byte packet protocol of older devices, here over a hidraw file.
+
+    macos.py shares this protocol and overrides only _write_packet and
+    _read_packet, to talk to IOKit instead of a file.
+    """
+
+    def _write_packet(self, packet: bytes) -> None:
+        self._write(packet)
+
+    def _read_packet(self) -> bytes:
+        return self._read_exactly(HID_PACKET)
+
     def _send(self, payload: bytes, more: bool, number: int) -> None:
         packet = bytes([1, len(payload) + 1 << 2 | more, number & 0xFF]) + payload
-        self._write(packet.ljust(HID_PACKET, b"\0"))
+        self._write_packet(packet.ljust(HID_PACKET, b"\0"))
 
     def _receive(self, number: int) -> tuple[bool, bytes]:
         """Return the next packet that is not a notification."""
         while True:
-            packet = self._read_exactly(HID_PACKET)
+            packet = self._read_packet()
             size = (packet[1] >> 2) - 1
             if packet[0] != 0x11 or not 0 <= size <= HID_PAYLOAD:
                 raise DeviceError(t("error.protocol", detail=f"packet {packet[:3].hex()}"))
@@ -291,7 +326,12 @@ class _HidLink(_Link):
 
 class Watch:
     def __init__(self, path: str, hid: bool = False, timeout: float = 10.0):
-        self._link = (_HidLink if hid else _SerialLink)(path, timeout)
+        if sys.platform == "darwin":
+            from . import macos
+
+            self._link = macos.open_link(path, hid, timeout)
+        else:
+            self._link = (_HidLink if hid else _SerialLink)(path, timeout)
 
     @property
     def notifications(self) -> list[bytes]:
@@ -329,6 +369,9 @@ class Watch:
 
     def write(self, path: str, data: bytes) -> None:
         self._operation(PUT, path, data)
+
+    def remove(self, path: str) -> None:
+        self._operation(REMOVE, path)
 
     def listdir(self, path: str) -> list[Entry]:
         if not path.endswith("/"):

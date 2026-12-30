@@ -2,7 +2,8 @@
 
 [English](README.md)
 
-Votre montre Polar en USB, sous Linux, sans compte Polar et sans cloud. Nanuk, c'est l'ours polaire en inuktitut.
+Votre montre Polar en USB, sous Linux et macOS, sans compte Polar et sans cloud. Nanuk, c'est l'ours polaire en
+inuktitut.
 
 - copier les séances, le sommeil, l'activité et la récupération depuis la montre
 - les consulter dans une petite application web qui tourne sur votre ordinateur, ou dans le terminal
@@ -12,6 +13,7 @@ Votre montre Polar en USB, sous Linux, sans compte Polar et sans cloud. Nanuk, c
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
 - tout garder dans un seul fichier de sauvegarde vérifié
 - exporter les séances en GPX ou TCX, et les journées en CSV
+- importer un fichier GPX comme itinéraire sur les montres qui le permettent (expérimental)
 - régler l'heure, l'alarme, le mode ne pas déranger, les unités, le poids et plus encore
 
 En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépendance.
@@ -28,6 +30,8 @@ En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépend
 
 ## Installer
 
+Sous Linux :
+
 ```sh
 git clone https://github.com/Tipiweb/nanuk-sync.git
 cd nanuk-sync
@@ -37,6 +41,17 @@ sudo udevadm control --reload-rules
 ```
 
 Rebranchez ensuite la montre. La règle udev vous donne accès à la montre et empêche ModemManager de lui parler.
+
+Sur un Mac, avec Python 3.11 ou plus récent (depuis [python.org](https://www.python.org/downloads/) ou
+`brew install python`) :
+
+```sh
+git clone https://github.com/Tipiweb/nanuk-sync.git
+cd nanuk-sync
+pipx install .
+```
+
+Aucune règle udev à installer sur un Mac. La version macOS n'a pas encore été essayée avec une vraie montre.
 
 ## Utiliser
 
@@ -49,22 +64,30 @@ nanuk days > jours.csv
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
 nanuk records
 nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
+nanuk start-date 2026-12-31     # ignore les jours avant cette date (rien n'est supprimé)
 nanuk settings                  # affiche les réglages et leurs valeurs possibles
 nanuk set alarm.time=06:30 alarm.mode=weekdays
+nanuk routes                    # liste les itinéraires de la montre
+nanuk import-route trace.gpx    # importe un fichier GPX comme itinéraire (expérimental)
 ```
 
 `nanuk --help` liste les autres commandes. La langue est celle du système ; `--lang fr` ou `--lang en` la change.
 L'application web a son propre menu de langue.
 
-Les données sont gardées dans `~/.local/share/nanuk-sync` ; `--dir` permet d'en changer. Chaque appareil y a son
+Les données sont gardées dans `~/.local/share/nanuk-sync` sous Linux et dans
+`~/Library/Application Support/nanuk-sync` sur un Mac ; `--dir` permet d'en changer. Chaque appareil y a son
 dossier, nommé d'après son numéro de série, et les fichiers effacés de la montre y restent. Avec plusieurs appareils,
-ajoutez `--device SÉRIE` avant la commande.
+ajoutez `--device SÉRIE` avant la commande. Une date de début (`nanuk start-date 2026-12-31`, `nanuk start-date --clear`
+pour l'enlever, aussi dans l'application web sous *Réglages*) masque et ignore les jours qui la précèdent, utile pour une
+montre qui a eu un précédent propriétaire : rien n'est jamais supprimé, ni sur la montre ni sur l'ordinateur, et une
+sauvegarde contient toujours tout.
 
 ### Changer des réglages
 
 `nanuk set` montre les changements et demande avant d'écrire. Seuls les champs modifiés sont remplacés ; tout le reste
 est conservé, même ce que l'outil ne connaît pas. Avant chaque écriture, le fichier précédent est sauvegardé dans
-`~/.local/state/nanuk-sync/backups` ; après, le fichier est relu et comparé. Pour annuler un changement :
+`~/.local/state/nanuk-sync/backups` sous Linux, dans le dossier `backups` du dossier de données sur un Mac ; après, le
+fichier est relu et comparé. Pour annuler un changement :
 
 ```sh
 nanuk restore ~/.local/state/nanuk-sync/backups/<fichier>
@@ -72,12 +95,42 @@ nanuk restore ~/.local/state/nanuk-sync/backups/<fichier>
 
 Si vous utilisez aussi Polar Flow, sa prochaine synchronisation peut remplacer ces réglages par les siens.
 
+### Itinéraires
+
+Sur les montres qui le permettent (connu : Grit X Pro), `nanuk import-route FICHIER.gpx` écrit une
+trace GPX comme itinéraire et demande avant d'écrire ; `nanuk routes` les liste, `nanuk export-route
+NUMÉRO -o FICHIER.gpx` en réécrit un dans un fichier, et `nanuk remove-route NUMÉRO` en retire un
+après avoir demandé. Les traces de plus de 500 points sont simplifiées, et la longueur reste celle
+de la trace d'origine. **Expérimental** : la montre accepte les fichiers, mais ce n'est pas encore
+confirmé qu'elle affiche le nouvel itinéraire. Après notre premier essai, une Grit X Pro ne répondait plus à certaines
+demandes, sans que nous sachions pourquoi.
+
 ### Sauvegardes
 
 `nanuk backup` écrit un fichier zip avec les données de tous vos appareils et vos anciens réglages, puis le relit pour
 le vérifier. `nanuk verify FICHIER` le vérifie plus tard, et `nanuk import FICHIER` le récupère : il ajoute les fichiers
-manquants et ne remplace jamais un fichier existant. L'application web fait la même chose dans *Réglages*. Les
-sauvegardes ne sont pas chiffrées : gardez-les en lieu sûr.
+manquants et ne remplace jamais un fichier existant. L'application web fait la même chose dans *Réglages*. Sans option
+de chiffrement, les sauvegardes ne sont pas chiffrées : gardez-les en lieu sûr.
+
+#### Sauvegardes chiffrées
+
+Installez [age](https://age-encryption.org) (`apt install age` ou `brew install age`), puis indiquez un ou plusieurs
+destinataires publics. Cet exemple en utilise deux ; remplacez les valeurs inventées par vos propres clés publiques :
+
+```sh
+nanuk backup --recipient age1... --recipient age1yubikey1... backup.zip.age
+nanuk verify backup.zip.age --identity key.txt
+nanuk import backup.zip.age --identity key.txt
+```
+
+`--recipients-file FICHIER` transmet un fichier de destinataires à `age -R`, et les plugins age comme age-plugin-yubikey
+prennent en charge les clés matérielles. Ne mettez jamais de clé privée `AGE-SECRET-KEY-...` sur une ligne de commande :
+`--identity` désigne un fichier. Sans FICHIER, le nom proposé finit par `.zip.age`. Un fichier existant n'est jamais
+remplacé. Le zip est vérifié avant le chiffrement, dans un dossier temporaire privé supprimé ensuite, comme lors du
+déchiffrement ; après le chiffrement, seules la présence et la taille du fichier sont vérifiées : `nanuk verify` fait le
+contrôle complet. Avec un seul destinataire, Nanuk avertit sans bloquer : perdre cette clé, c'est perdre la sauvegarde.
+Ajoutez un second destinataire et gardez les deux clés séparément. Les clés matérielles n'ont pas encore été essayées
+avec une vraie clé.
 
 ### Vie privée
 
@@ -94,8 +147,15 @@ votre utilisateur, mais elles ne sont pas chiffrées.
 | Loop 2 | HID | testée (la première synchronisation prend quelques minutes) | heure testée ; réglages écrits et relus |
 | Autres appareils anciens (Loop, M200, M400, M430, V800...) | HID | devrait marcher, non testé | devrait marcher, non testé |
 
+Le sommeil déduit des classes d'activité des appareils qui n'écrivent pas SLEEPRES (comme le Loop 2) n'affiche que le
+sommeil et les interruptions, sans phases ; comparé à SLEEPRES sur dix nuits d'une montre, il était environ 15 à 60
+minutes plus long, et les autres appareils ne sont pas testés.
+
 Vous avez un autre modèle ? [Signalez-le](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), que cela marche ou
 non.
+
+Les tests ci-dessus ont été faits sous Linux. Sur macOS, aucune montre n'a encore été essayée : le code série et HID
+est nouveau et n'a été testé que contre des simulations.
 
 ## Contribuer
 

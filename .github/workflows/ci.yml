@@ -28,7 +28,24 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - run: sudo apt-get update -q && sudo apt-get install -qy age  # for the real encryption test
       - run: python -m unittest discover tests
+        env:
+          PYTHONPATH: src
+
+  tests-macos:
+    name: Tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover tests
+        env:
+          PYTHONPATH: src
+      - name: ioreg and IOKit answer, with no watch connected
+        run: python -c "from nanuk_sync import macos; print(macos._serial_ports(), macos._hid_ports())"
         env:
           PYTHONPATH: src
 

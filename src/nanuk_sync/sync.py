@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import data
 from .device import StatusError, Watch
 from .i18n import t
 
@@ -34,10 +35,13 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
 
     A file in a past day's folder is skipped when its size has not changed;
     the last days and files outside day folders are always read again, because
-    their content can change without changing size.
+    their content can change without changing size. Day folders before the
+    start date are not copied, and nothing is ever deleted.
     """
     root.mkdir(parents=True, exist_ok=True, mode=0o700)  # health data: owner only
     report = Report()
+    first = data.start_date(root)
+    stamp = first.strftime("%Y%m%d") if first else None
     try:
         users = watch.listdir("/U/0/")
     except StatusError:
@@ -56,6 +60,9 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
         for entry in entries:
             remote = directory + entry.name
             if entry.is_dir:
+                # A day folder before the start date is neither copied nor deleted.
+                if stamp and (day := HISTORY.match(remote)) and day[1] < stamp:
+                    continue
                 if everything or remote not in SKIP:
                     visit(remote)
                 continue

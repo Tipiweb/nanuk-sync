@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections.abc import Iterable
 from contextvars import ContextVar
 from functools import cache
@@ -59,6 +60,11 @@ def system_language() -> str:
             if value.split(".")[0] in ("C", "POSIX"):
                 return DEFAULT
             return match([*os.environ.get("LANGUAGE", "").split(":"), value])
+    if sys.platform == "darwin":
+        # macOS does not always set LANG: ask the system.
+        from . import macos
+
+        return match(macos.preferred_languages())
     return DEFAULT
 
 

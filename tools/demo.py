@@ -67,6 +67,25 @@ def sleep(rng, day):
     return wire.serialize([*times, *(wire.message(5, [wire.uint(1, a), wire.uint(2, s)]) for a, s in phases)])
 
 
+def classes(rng, day, steps):
+    """One day of activity classes, as a band without sleep stages writes them: midnight to midnight."""
+    wake = rng.randrange(380, 450)
+    changes = [(0, 1)]  # asleep since the evening before
+    for start in sorted(rng.sample(range(40, wake - 40), rng.randrange(1, 4))):
+        changes += [(start, 2), (start + rng.randrange(3, 14), 1)]
+    changes += [(wake, 3), (wake + 90, 2), (1080, 3), (1200, 2), (rng.randrange(1330, 1420), 1)]
+    counts = [0] * 1439
+    for minute in rng.sample(range(wake, 1300), 200):
+        counts[minute] = steps // 200
+    entries = [
+        [wire.uint(1, kind), wire.message(2, local(day.year, day.month, day.day, m // 60, m % 60)), wire.float32(3, 1)]
+        for m, kind in sorted(changes, key=lambda change: change[0])
+    ]
+    start = local(day.year, day.month, day.day, 0, 0)
+    fields = [wire.message(1, start), wire.message(3, clock(0, 1)), packed(5, counts)]
+    return wire.serialize([*fields, *(wire.message(7, entry) for entry in entries)])
+
+
 def session(rng, start, sport, minutes, speed, heart):
     """A loop with hills around Nuuk, Greenland."""
     count = minutes * 60
@@ -152,9 +171,11 @@ def main():
     rng = random.Random(1)
     today = datetime.now().replace(minute=0, second=0, microsecond=0)
     old = {"/DEVICE.BPB": device("Demo band")}
-    for ago in range(200, 210):
+    for ago in range(40):
         day = today - timedelta(days=ago)
-        old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, rng.randrange(3000, 12000))
+        steps = rng.randrange(3000, 12000)
+        old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, steps)
+        old[f"/U/0/{day:%Y%m%d}/ACT/ASAMPL0.BPB"] = classes(rng, day, steps)
     ports = [
         Port(FakeWatch(watch_files(rng, today)).path, "Demo watch", "DEMO0001"),
         Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),

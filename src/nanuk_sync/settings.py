@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import struct
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -226,7 +227,13 @@ def read_all(watch: Watch) -> dict[str, str | None]:
 
 
 def backup_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    base = os.environ.get("XDG_STATE_HOME")
+    if not base:
+        if sys.platform == "darwin":
+            from . import macos
+
+            return macos.application_support() / "nanuk-sync/backups"
+        base = Path.home() / ".local/state"
     return Path(base) / "nanuk-sync/backups"
 
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import gzip
+import json
 import re
 import struct
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 
 from . import wire
@@ -196,8 +199,13 @@ def _exercise_dirs(directory: Path) -> list[Path]:
 
 
 def sessions(root: Path, lang: str = "en") -> list[Session]:
+    first = start_date(root)
+    stamp = first.strftime("%Y%m%d") if first else None
     found = []
     for tsess in root.glob("U/0/*/E/*/TSESS.BPB"):
+        name = tsess.parent.parent.parent.name
+        if stamp and len(name) == 8 and name.isdigit() and name < stamp:
+            continue  # before the start date: kept on the computer, not shown
         m = load(tsess)
         start = local_datetime(m.msg(1))
         if start is None:
@@ -356,19 +364,337 @@ def _add_sleep(day: Day, m: Msg) -> None:
 
 
 def night(root: Path, day: str) -> dict | None:
-    """The stages of one night: when each begins, in seconds after falling asleep."""
+    """One night: when each phase begins, in seconds after falling asleep.
+
+    Devices without SLEEPRES get sleep and interruptions from their activity
+    classes instead, and no stages.
+    """
     name = date.fromisoformat(day).strftime("%Y%m%d")
+    first = start_date(root)
+    if first and name < first.strftime("%Y%m%d"):
+        return None  # before the start date: kept on the computer, not shown
     m = load(root / f"U/0/{name}/SLEEP/SLEEPRES.BPB")
-    start, end = local_datetime(m.msg(1)), local_datetime(m.msg(2))
-    if not start or not end or end <= start:
-        return None
+    begin, end = local_datetime(m.msg(1)), local_datetime(m.msg(2))
+    if not begin or not end or end <= begin:
+        return _class_night(root, date.fromisoformat(day))
     phases = [
         {"at": p.int(1, 0), "stage": STAGES[p.int(2)].removesuffix("_minutes")} for p in m.msgs(5) if p.int(2) in STAGES
     ]
-    return {"start": start.isoformat(), "seconds": (end - start).total_seconds(), "phases": phases}
+    return {
+        "start": begin.isoformat(),
+        "seconds": (end - begin).total_seconds(),
+        "phases": phases,
+        "stages": True,
+    }
 
 
-def _add_activity(day: Day, directory: Path) -> None:
+# Devices without SLEEPRES, such as the Loop 2, write activity classes in
+# ACT/ASAMPL<n>.BPB instead: 1 sleep, 2 sedentary, 3 light, 4 and 5 moderate,
+# 6 and 7 vigorous, 8 not worn. A file covers a known time only: from its first
+# sample (field 1), for as many intervals (field 3) as it has step counts (field 5).
+SLEEP_CLASS = 1
+NOT_WORN = 8
+LONG_BREAK = 3600  # seconds: a break at least this long ends a rest
+MIN_SLEEP = 2 * 3600  # seconds of sleep needed for a rest to count as a night
+MAX_STILL = 12 * 3600  # seconds of uninterrupted sleep class before it counts as not worn
+MIN_STEPS = 20  # steps from 18:00 to 18:00 that show that someone wore the device
+SHORT_GAP = 300  # seconds: a file often stops a minute before the next one starts
+MIN_YEAR = 2000  # a file whose clock year is outside this range is ignored
+MAX_YEAR = 2100
+KNOWN_UNTIL = datetime(MAX_YEAR + 1, 1, 1)  # no file reaches past this
+
+
+@dataclass
+class Activity:
+    """One ACT/ASAMPL<n>.BPB file, read once: its number, path, message and step counts."""
+
+    number: int
+    path: Path
+    msg: Msg
+    counts: list[int]
+
+
+def _file_number(path: Path) -> int:
+    """The n of ASAMPL<n>.BPB."""
+    match = re.fullmatch(r"ASAMPL(\d+)\.BPB", path.name)
+    return int(match[1]) if match else 0
+
+
+def _activity(path: Path) -> Activity:
+    """Read one activity file once."""
+    msg = load(path)
+    return Activity(_file_number(path), path, msg, msg.varints(5))
+
+
+def _file_times(m: Msg, counts: list[int]) -> tuple[datetime, datetime, float] | None:
+    """The time a file covers and its sample interval; None when the time is unknown or absurd."""
+    if 1 not in m:
+        return None
+    try:
+        start = local_datetime(m.msg(1))
+    except ValueError:
+        return None  # a wrong clock can write impossible dates
+    if start is None:
+        return None
+    start = start.replace(tzinfo=None)
+    if not MIN_YEAR <= start.year <= MAX_YEAR:
+        return None
+    interval = seconds(m.msg(3)) or 60.0  # normally one minute
+    span = min(len(counts) * interval, (KNOWN_UNTIL - start).total_seconds())
+    return start, start + timedelta(seconds=span), interval
+
+
+def _classes(m: Msg) -> list[tuple[datetime, int]]:
+    """When each activity class of one file begins, in the order of the file.
+
+    A file opens with a placeholder class 8, whose time can be half a minute after
+    the true first class that follows it: the order counts, not the time.
+    """
+    found = []
+    for entry in m.msgs(7):
+        try:
+            when = local_datetime(entry.msg(2))
+        except ValueError:
+            continue  # a wrong clock can write impossible dates
+        kind = entry.int(1)
+        if when is not None and kind is not None:
+            found.append((when.replace(tzinfo=None), kind))
+    return found
+
+
+def _timeline(files: list[Activity]) -> list[tuple[datetime, datetime, int]]:
+    """Merge the classes of every file into one timeline, oldest first.
+
+    A class holds until the next entry of the same file or the end of that file,
+    never beyond. Where files overlap, a class other than 8 wins over 8, and
+    between two others the lower file number wins. Time that no file covers is
+    unknown and counts as not worn, except a short gap: the class goes on.
+    """
+    events = []
+    for sample in files:
+        times = _file_times(sample.msg, sample.counts)
+        if times is None:
+            continue
+        start, end, _ = times
+        key = (sample.number, str(sample.path))
+        events.append((start, key, NOT_WORN))  # before the first entry, the class is unknown
+        for when, kind in _classes(sample.msg):
+            when = start = max(when, start)  # never back in time: see _classes
+            if when < end:
+                events.append((when, key, kind))
+        events.append((end, key, None))  # None: the file stops covering
+    events.sort(key=lambda event: event[0])  # stable: a file's own events keep their order
+
+    runs = []
+    active: dict[tuple[int, str], int] = {}
+    index = 0
+    while index < len(events):
+        when = events[index][0]
+        while index < len(events) and events[index][0] == when:
+            _, key, change = events[index]
+            if change is None:
+                active.pop(key, None)
+            else:
+                active[key] = change
+            index += 1
+        if index == len(events):
+            break
+        following = events[index][0]
+        if active:
+            kind = _effective(active)
+        else:  # no file covers this time
+            kind = runs[-1][2] if runs and (following - when).total_seconds() <= SHORT_GAP else NOT_WORN
+        if runs and runs[-1][2] == kind:
+            runs[-1] = (runs[-1][0], following, kind)
+        else:
+            runs.append((when, following, kind))
+    return runs
+
+
+def _effective(active: dict[tuple[int, str], int]) -> int:
+    """The class of a moment: a class other than 8 wins over 8, else the lower file number wins."""
+    best = None
+    for key, kind in active.items():
+        if kind != NOT_WORN and (best is None or key < best[0]):
+            best = (key, kind)
+    return best[1] if best else NOT_WORN
+
+
+def _still(runs: list[tuple[datetime, datetime, int]]) -> list[tuple[datetime, datetime, int]]:
+    """Treat an uninterrupted sleep class of more than twelve hours as not worn.
+
+    A watch that lies still can report sleep for days. Twelve hours is our
+    convention, not Polar's.
+    """
+    out = []
+    for begin, end, kind in runs:
+        if kind == SLEEP_CLASS and (end - begin).total_seconds() > MAX_STILL:
+            kind = NOT_WORN
+        if out and out[-1][2] == kind:
+            out[-1] = (out[-1][0], end, kind)
+        else:
+            out.append((begin, end, kind))
+    return out
+
+
+def _window_end(moment: datetime) -> date:
+    """The day a moment belongs to: a night runs from 18:00 to 18:00 and belongs to the day it ends."""
+    day = moment.date()
+    if moment.hour < 18 or day == date.max:
+        return day
+    return day + timedelta(days=1)
+
+
+def _clip(runs: list[tuple[datetime, datetime, int]]) -> dict[date, list[tuple[datetime, datetime, int]]]:
+    """Split the class timeline, oldest first, into 18:00-to-18:00 windows."""
+    windows: dict[date, list[tuple[datetime, datetime, int]]] = {}
+    for begin, end, kind in runs:
+        start = begin
+        while start < end:
+            stop = min(end, datetime.combine(_window_end(start), time(18)))
+            if stop <= start:
+                break  # date.max: there is no next window
+            windows.setdefault(_window_end(start), []).append((start, stop, kind))
+            start = stop
+    return windows
+
+
+def _longer(best: tuple | None, candidate: tuple) -> tuple:
+    """The rest with the longest span, and the most sleep when two spans are equal."""
+    if best is None:
+        return candidate
+    return candidate if (candidate[1] - candidate[0], candidate[2]) > (best[1] - best[0], best[2]) else best
+
+
+def _rest(segments: list[tuple[datetime, datetime, int]]) -> tuple | None:
+    """The longest rest of one window: start, end, seconds asleep, seconds of breaks.
+
+    A break under one hour does not end the rest but is not counted as sleep;
+    a longer break ends it, and so does not worn time over one hour.
+    """
+    best = None
+    start = end = None
+    asleep = awake = pending = 0.0
+    for begin, stop, kind in segments:
+        if kind == SLEEP_CLASS:
+            if start is None or pending >= LONG_BREAK:
+                if start is not None:
+                    best = _longer(best, (start, end, asleep, awake))
+                start, asleep, awake = begin, 0.0, 0.0
+            else:
+                awake += pending
+            asleep += (stop - begin).total_seconds()
+            end = stop
+            pending = 0.0
+        elif start is not None:
+            pending += (stop - begin).total_seconds()
+    if start is not None:
+        best = _longer(best, (start, end, asleep, awake))
+    return best
+
+
+def _window_steps(files: list[Activity]) -> Counter:
+    """The steps of each 18:00-to-18:00 window."""
+    total = Counter()
+    for sample in files:
+        times = _file_times(sample.msg, sample.counts) if any(sample.counts) else None
+        if times is None:
+            continue
+        start, _, interval = times
+        for i, value in enumerate(sample.counts):
+            if value > 0:
+                total[_window_end(start + timedelta(seconds=i * interval))] += value
+    return total
+
+
+def _nights(files: list[Activity]) -> dict[date, tuple[tuple, list]]:
+    """The best rest of each window, with the segments of the window.
+
+    It must hold at least two hours of sleep, and the window some steps: a device
+    left in a drawer reports sleep too, but nobody walks with it.
+    """
+    steps = _window_steps(files)
+    found = {}
+    for end, segments in _clip(_still(_timeline(files))).items():
+        rest = _rest(segments)
+        if rest is not None and rest[2] >= MIN_SLEEP and steps[end] >= MIN_STEPS:
+            found[end] = rest, segments
+    return found
+
+
+def _add_rest(day: Day, rest: tuple) -> None:
+    """Fill the sleep of a day from a rest found in the activity classes. There are no stages."""
+    start, end, asleep, awake = rest
+    day.sleep_start = start.strftime("%H:%M")
+    day.sleep_end = end.strftime("%H:%M")
+    day.sleep_minutes = round(asleep / 60)
+    day.awake_minutes = round(awake / 60)
+
+
+def _class_night(root: Path, end: date) -> dict | None:
+    """A night derived from the activity classes, for devices without SLEEPRES."""
+    first = start_date(root)
+    stamp = first.strftime("%Y%m%d") if first else None
+    files = []
+    for path in sorted(root.glob("U/0/[0-9]*/ACT/ASAMPL*.BPB")):
+        name = path.parent.parent.name
+        if stamp and len(name) == 8 and name.isdigit() and name < stamp:
+            continue  # before the start date: kept on the computer, not shown
+        files.append(_activity(path))
+    found = _nights(files).get(end)
+    if found is None:
+        return None
+    (onset, stop, _, _), segments = found
+    phases = []
+    for begin, last, kind in segments:
+        if last <= onset or begin >= stop:
+            continue
+        stage = "asleep" if kind == SLEEP_CLASS else "awake"
+        if not phases or phases[-1]["stage"] != stage:
+            phases.append({"at": round(max(0, (begin - onset).total_seconds())), "stage": stage})
+    return {
+        "start": onset.isoformat(),
+        "seconds": (stop - onset).total_seconds(),
+        "phases": phases,
+        "stages": False,
+    }
+
+
+def _steps(samples: list[Activity]) -> int:
+    """The steps of a day: for each minute, the largest count among the files.
+
+    Files that overlap in time must not count the same minutes twice; files
+    that do not overlap give the same total as a plain sum. A file without a
+    readable start time cannot be placed in a minute and is added whole.
+    """
+    whole = 0
+    placed = []
+    for sample in samples:
+        if not sample.counts:
+            continue
+        if 1 not in sample.msg:
+            whole += sum(sample.counts)
+            continue
+        times = _file_times(sample.msg, sample.counts)
+        if times is None:
+            continue  # a wrong clock or an absurd year: ignored
+        placed.append((times, sample.counts))
+    if not placed:
+        return whole
+    placed.sort(key=lambda item: item[0][0])
+    if not any(a[0][1] > b[0][0] for a, b in pairwise(placed)):
+        return whole + sum(sum(counts) for _, counts in placed)
+    per_minute: dict[int, int] = {}
+    for (start, _, interval), counts in placed:
+        base = start.toordinal() * 1440 + start.hour * 60 + start.minute
+        for i, value in enumerate(counts):
+            minute = base + int(i * interval // 60)
+            if value > per_minute.get(minute, 0):
+                per_minute[minute] = value
+    return whole + sum(per_minute.values())
+
+
+def _add_activity(day: Day, directory: Path, samples: list[Activity]) -> None:
     summary = load(directory / "DSUM/DSUM.BPB")
     if 1 in summary:
         day.steps = _positive(summary.int(2))
@@ -382,7 +708,7 @@ def _add_activity(day: Day, directory: Path) -> None:
         day.vigorous_minutes = minutes[6] + minutes[7]
     # A restart, for example after charging, can empty the summary of the day.
     # The steps of each minute are still there.
-    counted = sum(sum(load(p).varints(5)) for p in directory.glob("ACT/ASAMPL*.BPB"))
+    counted = _steps(samples)
     if counted > (day.steps or 0) * 1.05 + 50:
         day.steps = counted
         day.distance = day.calories = None
@@ -395,23 +721,35 @@ def _positive(value):
 
 
 def days(root: Path) -> list[Day]:
+    first = start_date(root)
     out = []
+    files: list[Activity] = []
     for directory in sorted(root.glob("U/0/[0-9]*")):
         name = directory.name
         try:
-            day = Day(date(int(name[:4]), int(name[4:6]), int(name[6:])).isoformat())
+            current = date(int(name[:4]), int(name[4:6]), int(name[6:]))
         except ValueError:
             continue
-        _add_activity(day, directory)
+        if first and current < first:
+            continue  # before the start date: kept on the computer, not shown
+        day = Day(current.isoformat())
+        loaded = [_activity(p) for p in sorted(directory.glob("ACT/ASAMPL*.BPB"))]
+        _add_activity(day, directory, loaded)
+        files += loaded
         _add_sleep(day, load(directory / "SLEEP/SLEEPRES.BPB"))
         night = load(directory / "NR/NR.BPB")
         if (night.int(8) or 0) > 0:
             day.night_hr = round(60000 / night.int(8))
         if (night.int(9) or 0) > 0:
             day.night_hrv = night.int(9)
-        if any(v is not None for k, v in vars(day).items() if k != "date"):
-            out.append(day)
-    return out
+        out.append(day)
+    # Devices without SLEEPRES write activity classes instead; SLEEPRES wins when it holds a night.
+    nights = _nights(files)
+    for day in out:
+        found = nights.get(date.fromisoformat(day.date))
+        if day.sleep_minutes is None and found is not None:
+            _add_rest(day, found[0])
+    return [day for day in out if any(v is not None for k, v in vars(day).items() if k != "date")]
 
 
 def devices(root: Path) -> dict[str, str]:
@@ -432,3 +770,40 @@ def device_dir(root: Path, serial: str) -> Path:
     if not valid_serial(serial):
         raise ValueError(t("error.serial", serial=repr(serial)))
     return root / serial
+
+
+START_FILE = "start-date.json"
+
+
+def start_date(root: Path) -> date | None:
+    """The first day shown and copied for this device, if one was set."""
+    path = root / START_FILE
+    try:
+        raw = json.loads(path.read_text("utf-8"))
+        return date.fromisoformat(raw["start"])
+    except FileNotFoundError:
+        return None  # no file: no start date
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(t("error.start_date_read", file=path)) from error
+
+
+def parse_start(text: str) -> date:
+    """A start date, strictly YYYY-MM-DD and a real day."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise ValueError(t("error.expected_date"))
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(t("error.expected_date")) from None
+
+
+def set_start_date(root: Path, day: date | None) -> None:
+    """Store the start date in the device's folder, or remove it. Nothing else is touched."""
+    path = root / START_FILE
+    if day is None:
+        path.unlink(missing_ok=True)
+        return
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    partial = path.with_name(path.name + ".part")
+    partial.write_text(json.dumps({"start": day.isoformat()}) + "\n", "utf-8")
+    partial.replace(path)

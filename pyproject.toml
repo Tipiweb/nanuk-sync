@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nanuk-sync"
-description = "Sync, export and configure Polar watches over USB on Linux"
+description = "Sync, export and configure Polar watches over USB"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -19,6 +19,7 @@ classifiers = [
   "Natural Language :: English",
   "Natural Language :: French",
   "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python :: 3",
 ]
 

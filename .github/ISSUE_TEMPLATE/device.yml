@@ -19,7 +19,7 @@ body:
   - type: textarea
     id: info
     attributes:
-      label: nanuk info, lsusb -d 0da4:, nanuk ls /
+      label: nanuk info, nanuk ls /, lsusb -d 0da4: (Linux)
       description: Remove the serial number. / Retirez le numéro de série.
       render: text
     validations:

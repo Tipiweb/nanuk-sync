@@ -316,19 +316,21 @@ function schedule(parent, nights, pick) {
 
 const STAGES = [["awake", "f0"], ["rem", "f3"], ["light", "f2"], ["deep", "f1"]];
 function hypnogram(card, night, title) {
-  const W = innerWidthOf(card), H = 170, left = 76, row = (H - 30) / STAGES.length;
+  // A device without stages only knows sleep and interruptions.
+  const lanes = night.stages === false ? [["asleep", "f1"], ["awake", "f0"]] : STAGES;
+  const W = innerWidthOf(card), H = 170, left = 76, row = (H - 30) / lanes.length;
   const root = svg(card, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title });
   const x = s => left + s / night.seconds * (W - left - 6), from = wall(night.start), at = s => iso(new Date(+from + s * 1000), 11, 16);
-  STAGES.forEach(([stage], i) => {
+  lanes.forEach(([stage], i) => {
     svg(root, "text", { x: left - 8, y: row * i + row / 2 + 4, "text-anchor": "end" }, t(`web.${stage}`));
-    svg(root, "line", { x1: left, x2: W, y1: row * (i + 1), y2: row * (i + 1), class: i === 3 ? "baseline" : "gridline" });
+    svg(root, "line", { x1: left, x2: W, y1: row * (i + 1), y2: row * (i + 1), class: i === lanes.length - 1 ? "baseline" : "gridline" });
   });
   const first = (3600 - (+from / 1000) % 3600) % 3600, step = W < 560 ? 7200 : 3600;
   for (let s = first; s < night.seconds; s += step) svg(root, "text", { x: Math.min(x(s), W - 16), y: H - 8, "text-anchor": "middle" }, at(s));
   night.phases.forEach((p, i) => {
-    const end = night.phases[i + 1]?.at ?? night.seconds, lane = STAGES.findIndex(([stage]) => stage === p.stage);
-    if (end <= p.at) return;
-    const block = svg(root, "rect", { x: x(p.at), y: row * lane + 6, width: Math.max(1.5, x(end) - x(p.at) - 1), height: row - 12, rx: 2, class: STAGES[lane][1] });
+    const end = night.phases[i + 1]?.at ?? night.seconds, lane = lanes.findIndex(([stage]) => stage === p.stage);
+    if (end <= p.at || lane < 0) return;
+    const block = svg(root, "rect", { x: x(p.at), y: row * lane + 6, width: Math.max(1.5, x(end) - x(p.at) - 1), height: row - 12, rx: 2, class: lanes[lane][1] });
     block.addEventListener("pointermove", e => tip(e.clientX, e.clientY, `${at(p.at)} – ${at(end)}`, [[hours(Math.round((end - p.at) / 60)), t(`web.${p.stage}`)]]));
     block.addEventListener("pointerleave", hideTip);
   });
@@ -428,6 +430,8 @@ async function showOverview(view) {
 function showSleep(view) {
   const nights = history.days.filter(d => d.sleep_minutes != null);
   if (!nights.length) return empty(view, "web.no_nights");
+  // Devices that only record activity classes have no stages: sleep and interruptions only.
+  const staged = nights.some(d => d.deep_minutes != null || d.light_minutes != null || d.rem_minutes != null);
   const card = add(null, "section", { className: "card" });
   const head = add(card, "div", { className: "row spread" }), title = add(head, "h3");
   const list = add(head, "select", { "aria-label": t("web.choose_night") });
@@ -457,24 +461,34 @@ function showSleep(view) {
     schedule(box, nights, date => { pick(date); card.scrollIntoView({ block: "nearest" }); });
     const slotList = slots(nights);
     const stage = (key, fill) => ({ name: t(`web.${key}`), fill, value: s => (meanOf(s, d => d[`${key}_minutes`]) ?? 0) / 60, show: s => hours(Math.round(meanOf(s, d => d[`${key}_minutes`]))) });
-    bars(box, perDay(t("web.stages")), slotList, [stage("deep", "f1"), stage("light", "f2"), stage("rem", "f3")]);
-    add(box, "p", { className: "muted small", textContent: t("web.stages_note") });
+    if (staged) {
+      bars(box, perDay(t("web.stages")), slotList, [stage("deep", "f1"), stage("light", "f2"), stage("rem", "f3")]);
+      add(box, "p", { className: "muted small", textContent: t("web.stages_note") });
+    } else {
+      bars(box, perDay(t("web.sleep")), slotList, [stage("sleep", "f1"), stage("awake", "f0")]);
+      add(box, "p", { className: "muted small", textContent: t("web.no_stages") });
+    }
     trend(box, t("web.night_hr_chart"), nights, "night_hr", "bpm");
     trend(box, t("web.hrv_chart"), nights, "night_hrv", "ms");
   });
   const details = add(view, "details", { className: "card" });
   add(details, "summary", { textContent: t("web.table") });
-  table(details, [
+  const columns = [
     { name: t("web.date"), text: true, show: d => fullDay(d.date) },
     { name: t("web.night"), show: d => `${d.sleep_start} – ${d.sleep_end}` },
     { name: t("web.asleep"), show: d => hours(d.sleep_minutes) },
+  ];
+  if (staged) columns.push(
     { name: t("web.deep"), show: d => hours(d.deep_minutes) },
     { name: t("web.light"), show: d => hours(d.light_minutes) },
     { name: t("web.rem"), show: d => hours(d.rem_minutes) },
+  );
+  columns.push(
     { name: t("web.awake"), show: d => hours(d.awake_minutes) },
     { name: t("web.night_hr"), show: d => number(d.night_hr) },
     { name: t("web.hrv"), show: d => number(d.night_hrv) },
-  ], nights.toReversed());
+  );
+  table(details, columns, nights.toReversed());
 }
 
 const WORN = 600; // same as in trends.py
@@ -559,7 +573,7 @@ function showBackup(view) {
   add(card, "h3", { textContent: t("web.backups") });
   add(card, "p", { className: "muted", textContent: t("web.backups_note") });
   const row = add(card, "div", { className: "row actions" });
-  const file = add(null, "input", { type: "file", accept: ".zip", hidden: true });
+  const file = add(null, "input", { type: "file", accept: ".zip,.age", hidden: true });
   const run = (key, action) => {
     const button = add(row, "button", { textContent: t(key) });
     return async () => {
@@ -593,10 +607,39 @@ function showBackup(view) {
   row.append(file);
 }
 
+async function showStartDate(page) {
+  const mine = request;
+  let found;
+  try { found = await api(`${base()}/start-date`); } catch (e) { return say(e.message, true); }
+  if (mine !== request) return;
+  const card = add(page, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.start_date") });
+  add(card, "p", { className: "muted", textContent: t("web.start_date_note") });
+  const row = add(card, "div", { className: "row actions" });
+  const label = add(row, "label", {}, `${t("web.date")} `);
+  const field = add(label, "input", { type: "date", value: found.start ?? "" });
+  const save = add(row, "button", { textContent: t("web.save") });
+  const clear = add(row, "button", { textContent: t("web.start_clear") });
+  const send = async (start, key) => {
+    save.disabled = clear.disabled = true;
+    try {
+      await api(`${base()}/start-date`, { start });
+      field.value = start ?? "";
+      history = await api(`${base()}/history`);
+      say(t(key, { day: start ?? "" }));
+    } catch (e) { say(e.message, true); }
+    save.disabled = clear.disabled = false;
+  };
+  save.onclick = () => send(field.value, "web.start_saved");
+  clear.onclick = () => send(null, "web.start_cleared");
+}
+
 async function showSettings(page) {
   const view = add(page, "div");
   showBackup(page);
   const mine = request;
+  if (serial) await showStartDate(page);
+  if (mine !== request) return;
   if (!device()?.connected) return empty(view, "web.offline").classList.add("spaced");
   const found = await api(`${base()}/settings`);
   if (mine !== request) return;

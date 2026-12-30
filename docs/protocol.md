@@ -30,7 +30,9 @@ at most 509 bytes of payload.
 
 ## Older devices: HID
 
-The device (`0da4:0008`) uses reports of 64 bytes.
+The device (`0da4:0008`) uses reports of 64 bytes. Byte 0 is the report id on Linux hidraw and on macOS
+alike — IOKit also takes it as its own argument — and macos.py only puts it back when a report arrives without
+it, so the protocol code is the same.
 
 | Byte | Meaning |
 |---|---|
@@ -55,10 +57,67 @@ updates its physical profile by itself, for example the maximum heart rate when 
 | `/U/0/S/PREFS.BPB` | units and formats |
 | `/U/0/S/PHYSDATA.BPB` | weight, height, heart rate limits |
 | `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance, calories, and time at each intensity; can start again from zero after a restart |
-| `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute, one file for each start of the watch |
-| `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases |
+| `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute (field 5) and activity classes (field 7); one file for each start of the watch |
+| `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases; absent on devices such as the Loop 2, which write activity classes only |
 | `/U/0/<day>/NR/NR.BPB` | overnight recovery |
 | `/U/0/<day>/E/<time>/TSESS.BPB` | summary of a session |
 | `/U/0/<day>/E/<time>/00/` | one exercise: `BASE`, `SPORT`, `STATS`, `ZONES`, `LAPS`, `SAMPLES` and `ROUTE` |
+| `/U/0/ROUTES/<n>/PROUTE.BPB` | a route: name, length, first point, one message per point |
+| `/U/0/FAV/<nn>/ID.BPB`, `TST.BPB` | a favourite, which refers to a route |
 
-`.GZB` files are the same messages compressed with gzip. The Grit X Pro refuses to create files (status 106).
+`.GZB` files are the same messages compressed with gzip. The Grit X Pro refuses names it does not
+expect (status 106).
+
+## Routes (experimental)
+
+Observed on a Grit X Pro only. A route is a folder `/U/0/ROUTES/<n>/` (n = 0, 1, 2...) holding
+`PROUTE.BPB`, and a favourite that points to a route is a folder `/U/0/FAV/<nn>/` (two digits)
+holding `ID.BPB` and `TST.BPB`. A folder is created by writing (PUT) empty content to its path
+ending in `/`; writing into a folder that does not exist fails with status 200. The watch keeps at
+most 500 points per route.
+
+`PROUTE.BPB`:
+
+| Field | Content |
+|---|---|
+| 1 | message {1 uint32 route id} |
+| 2 | message {1 text name} |
+| 3 | float32 length in metres, computed on the original track |
+| 4 | message {1 double latitude, 2 double longitude} of the first point |
+| 5 | float32 altitude of the first point |
+| 6 | repeated message, one per point, the first point included (all zeros): {1 sint32 metres east of the first point, 2 sint32 metres north of it, 3 uint32 time offset in milliseconds, 4 sint32 altitude difference with the first point in metres}. sint32 is zigzag, and the offsets are from the first point, not from the previous one |
+| 9 | uint 1 |
+| 10, 11 | creation and change time, same message as the system time |
+| 12 | text: a random UUID |
+
+`ID.BPB`: 1 uint32 favourite id, 2 creation time, 3 change time, here with field 3 (trusted) = 0
+instead of 1. `TST.BPB`: 2 message {1 text name}, then 6 message {1 uint 3, 2 optional message
+{1 uint sport id}, 4 empty bytes, 5 message {1 uint32 route id}}, in this order.
+
+A route may also have an `INSTRU.BPB` with turn by turn instructions; it is not written here.
+Creating a route and a favourite was accepted by the watch, but it is not confirmed yet that the
+watch shows a new route, and the REMOVE command has not been tried on a watch. After that test the watch
+answered 202 (busy) to every folder listing, while the clock, the battery and `/DEVICE.BPB` still answered.
+Whether the new favourite is the cause is not known.
+
+`.GZB` files are the same messages compressed with gzip.
+
+## Activity classes
+
+In `ASAMPL<n>.BPB`, field 1 is the local date-time of the first sample, field 3 the interval between samples (a
+message of hours, minutes and seconds, normally one minute), and field 5 the step count of each interval. A file thus
+covers a known time only: from field 1, for as many intervals as it has counts. Field 7 repeats a message holding the
+class (1 sleep, 2 sedentary, 3 light, 4 and 5 moderate, 6 and 7 vigorous, 8 not worn), the local date-time when this
+class begins, and a float. The entries count in the order of the file, not of their times: a file opens with a
+placeholder class 8 whose time can be half a minute after the true first class that follows it, and no entry ever
+goes back in time. A class holds until the next entry of the same file or the end of that file, never beyond. Files
+can overlap in time: where they do, a class other than 8 wins over 8, and between two others the lower file number
+wins. Time that no file covers counts as not worn, except a gap of up to five minutes, which continues the class.
+Files whose clock year is before 2000 or after 2100 are ignored. For the steps of a day, each minute counts the
+largest value among the files, so that overlapping files do not count the same minutes twice. Nanuk derives the night
+from these classes the way Polar's manual describes sleep time: the longest continuous rest between 18:00 and 18:00
+the next day, breaks under one hour not ending it but not counted as sleep, a break of one hour or more ending it,
+and at least two hours of sleep for a rest to count as a night. A night also needs a few steps in the same 24 hours,
+and an uninterrupted sleep class of more than twelve hours, joined across files, is taken as a device lying still;
+both limits are our conventions, not Polar's. Compared with SLEEPRES on ten nights of one watch, this sleep was about
+15 to 60 minutes longer; other devices are untested.
