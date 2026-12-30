@@ -1,0 +1,422 @@
+import http.client
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+import xml.etree.ElementTree as ET
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent))
+from fake import FakeLoop, FakeWatch, clock, local, session_files
+
+import nanuk_sync
+from nanuk_sync import cli, data, export, i18n, settings, wire
+from nanuk_sync.device import DeviceError, Port, StatusError, Watch
+from nanuk_sync.sync import pull
+from nanuk_sync.web import App, make_server
+
+NOW = datetime(2026, 5, 4, 12, 30, tzinfo=timezone(timedelta(hours=2)))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.enterContext(mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.dir / "state")))
+        i18n.use("en")
+
+    def connect(self, files=None):
+        self.fake = FakeWatch(files)
+        self.addCleanup(self.fake.close)
+        watch = Watch(self.fake.path, timeout=2)
+        self.addCleanup(watch.close)
+        return watch
+
+
+class WireTest(unittest.TestCase):
+    def test_round_trip(self):
+        fields = [wire.uint(1, 300), wire.text(2, "é"), wire.float32(3, 1.5), wire.uint(4, -2)]
+        parsed = wire.parse(wire.serialize(fields))
+        self.assertEqual(parsed[:3], fields[:3])
+        self.assertEqual(wire.signed(parsed[3].value), -2)
+
+    def test_truncated(self):
+        for raw in (b"\x08", b"\x12\x05ab", b"\x08" + b"\xff" * 11, b"\x00\x00"):
+            with self.subTest(raw), self.assertRaises(wire.WireError):
+                wire.parse(raw)
+
+    def test_zigzag(self):
+        self.assertEqual([wire.zigzag(v) for v in (0, 1, 2, 3)], [0, -1, 1, -2])
+
+
+class LanguageTest(Base):
+    def forms(self, text):
+        return text if isinstance(text, dict) else {"other": text}
+
+    def test_every_language_is_complete(self):
+        english = i18n.catalog("en")
+        for code in i18n.languages():
+            texts = i18n._read(code)
+            self.assertEqual(list(texts), list(english), f"{code}.json: same keys in the same order as en.json")
+            for key, text in texts.items():
+                with self.subTest(language=code, key=key):
+                    self.assertEqual(isinstance(text, dict), isinstance(english[key], dict))
+                    self.assertIn("other", self.forms(text))
+                    self.assertTrue(all(self.forms(text).values()))
+                    wanted = set(re.findall(r"\{(\w+)\}", self.forms(english[key])["other"]))
+                    self.assertEqual(set(re.findall(r"\{(\w+)\}", self.forms(text)["other"])), wanted)
+
+    def test_texts_match_the_code(self):
+        source = Path(nanuk_sync.__file__).parent
+        code = "".join(p.read_text() for p in [*source.glob("*.py"), source / "static/app.js"])
+        used = set(re.findall(r"""["'`]((?:error|cli|web)\.[\w.]+)["'`]""", code))
+        used |= {f"cli.help.{name}" for name in re.findall(r'command\("(\w+)"', code)}
+        used |= {f"web.{tab}" for tab in ("sessions", "days", "settings")}
+        for key, setting in settings.SETTINGS.items():
+            used |= {f"setting.{key}", f"group.{setting.group}"}
+            used |= {f"value.{value}" for value in setting.kind.describe().get("choices", [])}
+        known = {key for key in i18n.catalog("en") if key != "language" and not key.startswith("status.")}
+        self.assertEqual(used, known)
+
+    def test_choice(self):
+        self.assertEqual(i18n.match(["xx", "fr-CA;q=0.8", "en"]), "fr")
+        self.assertEqual(i18n.match(["*", ""]), "en")
+        for environment, expected in (
+            ({"LANG": "fr_FR.UTF-8"}, "fr"),
+            ({"LANG": "fr_FR.UTF-8", "LC_ALL": "C.UTF-8"}, "en"),
+            ({"LANG": "xx_XX", "LANGUAGE": "xx:fr"}, "fr"),
+            ({}, "en"),
+        ):
+            with self.subTest(environment), mock.patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(i18n.system_language(), expected)
+
+    def test_plurals(self):
+        def copied(n):
+            return i18n.t("cli.copied", n=n, unchanged=0, directory="x").split(",")[0]
+
+        self.assertEqual([copied(n) for n in (0, 1, 2)], ["0 files copied", "1 file copied", "2 files copied"])
+        i18n.use("fr")
+        self.assertEqual([copied(n) for n in (0, 1, 2)], ["0 fichier copié", "1 fichier copié", "2 fichiers copiés"])
+
+    def test_command_line(self):
+        def run(*argv):
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit):
+                raise SystemExit(cli.main(["--dir", str(self.dir), *argv]))
+            return out.getvalue() + err.getvalue()
+
+        self.assertIn("nothing in", run("--lang", "en", "days"))
+        self.assertIn("lancez nanuk sync", run("--lang", "fr", "days"))
+        self.assertIn("ouvre l'application web", run("--lang=fr", "--help"))
+
+
+class DeviceTest(Base):
+    def test_long_messages_and_notifications(self):
+        content = bytes(range(256)) * 9
+        watch = self.connect({"/A.BIN": content})
+        self.assertEqual(watch.read("/A.BIN"), content)
+        watch.write("/A.BIN", content[::-1])
+        self.assertEqual(self.fake.files["/A.BIN"], content[::-1])
+        self.assertEqual(watch.notifications[0], b"\x03\x08\x32")
+
+    def test_listing_and_errors(self):
+        watch = self.connect()
+        self.assertEqual([(e.name, e.is_dir) for e in watch.listdir("/U/0")], [("S/", True)])
+        with self.assertRaises(StatusError) as caught:
+            watch.read("/missing")
+        self.assertEqual(caught.exception.code, 103)
+
+    def test_clock(self):
+        watch = self.connect()
+        watch.set_clock(NOW)
+        self.assertEqual(watch.clock(), NOW)
+        self.assertEqual(self.fake.queries, [1, 3, 4])
+        with self.assertRaises(ValueError):
+            watch.set_clock(NOW.replace(tzinfo=None))
+
+    def test_fix_clock_only_when_off(self):
+        watch = self.connect()
+        cli.fix_clock(watch)
+        cli.fix_clock(watch)
+        self.assertEqual(self.fake.queries.count(3), 1)
+
+    def test_no_answer(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        with Watch(os.ttyname(slave), timeout=0.1) as watch, self.assertRaisesRegex(DeviceError, "timeout"):
+            watch.read("/")
+
+    def test_port_is_exclusive(self):
+        self.connect()
+        with self.assertRaises(DeviceError):
+            Watch(self.fake.path)
+
+
+class OlderDeviceTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.content = bytes(range(256)) * 70  # packet numbers wrap around
+        self.fake = FakeLoop({"/U/0/20200101/A.BPB": self.content, "/EMPTY": b""})
+        self.addCleanup(self.fake.close)
+        self.watch = Watch(self.fake.path, hid=True, timeout=2)
+        self.addCleanup(self.watch.close)
+
+    def test_read(self):
+        self.assertEqual(self.watch.read("/U/0/20200101/A.BPB"), self.content)
+        self.assertEqual(self.watch.read("/EMPTY"), b"")
+        self.assertEqual(self.watch.notifications[0], b"\x03\x08\x32")
+        with self.assertRaises(StatusError) as caught:
+            self.watch.read("/missing")
+        self.assertEqual(caught.exception.code, 103)
+
+    def test_sync_leaves_the_clock_alone(self):
+        self.assertIn("/U/0/20200101/A.BPB", pull(self.watch, self.dir / "copy").copied)
+        self.assertIsNone(cli.fix_clock(self.watch))
+        self.assertEqual(self.fake.queries, [])
+
+    def test_day_after_a_clock_reset_is_read_again(self):
+        path = "/U/0/20150101/A.BPB"
+        for day in range(1, 6):
+            self.fake.files[f"/U/0/2020020{day}/A.BPB"] = b"old"
+        self.fake.files[path] = b"abc"
+        pull(self.watch, self.dir / "copy")
+        self.fake.files[path] = b"xyz"
+        self.assertEqual(pull(self.watch, self.dir / "copy").copied, [path])
+
+    def test_steps_without_distance(self):
+        root = self.dir / "loop"
+        (root / "U/0/20240630/DSUM").mkdir(parents=True)
+        summary = [wire.message(1, [wire.uint(1, 2024)]), wire.uint(2, 1472), wire.float32(8, 0.0)]
+        (root / "U/0/20240630/DSUM/DSUM.BPB").write_bytes(wire.serialize(summary))
+        [day] = data.days(root)
+        self.assertEqual((day.steps, day.distance), (1472, None))
+
+    def test_nothing_is_ever_written(self):
+        before = dict(self.fake.files)
+        self.assertEqual(settings.read_all(self.watch)["alarm.time"], "06:00")
+        with self.assertRaisesRegex(DeviceError, "only be read"):
+            settings.change(self.watch, {"alarm.time": "07:00"})
+        with self.assertRaisesRegex(DeviceError, "only be read"):
+            self.watch.set_clock(NOW)
+        self.assertEqual((self.fake.files, self.fake.queries), (before, []))
+
+
+class SettingsTest(Base):
+    def test_change_keeps_everything_else(self):
+        watch = self.connect()
+        before = self.fake.files[settings.DEVICE]
+        done = settings.change(watch, {"alarm.time": "07:45"}, now=NOW)
+        self.assertEqual([(c.old, c.new) for c in done], [("06:00", "07:45")])
+        old, new = wire.parse(before), wire.parse(self.fake.files[settings.DEVICE])
+        self.assertEqual([f.number for f in old], [f.number for f in new])
+        self.assertEqual([a.number for a, b in zip(old, new) if a != b], [2, 101])
+        self.assertEqual(next(settings.backup_dir().iterdir()).read_bytes(), before)
+
+    def test_dated_and_sourced_value_in_two_frames(self):
+        watch = self.connect()
+        settings.change(watch, {"weight": "71,5"}, now=NOW)
+        weight = data.Msg(self.fake.files[settings.PHYSICAL]).msg(3)
+        self.assertEqual((weight.float(1), weight.int(3)), (71.5, settings.SOURCE_USER))
+        self.assertEqual(weight.msg(2).msg(2).int(1), 10)  # stored in UTC
+
+    def test_nothing_is_written_if_one_change_is_invalid(self):
+        watch = self.connect()
+        before = dict(self.fake.files)
+        for bad in ({"weight": "5"}, {"alarm.time": "24:00"}, {"units": "x"}, {"nope": "1"}, {"dnd.start": "22:00"}):
+            with self.subTest(bad), self.assertRaises(settings.SettingError):
+                settings.change(watch, {"alarm.mode": "daily", **bad}, now=NOW)
+        self.assertEqual(self.fake.files, before)
+
+    def test_refused_or_useless_changes_are_not_written(self):
+        watch = self.connect()
+        before = dict(self.fake.files)
+        self.assertEqual(settings.change(watch, {"alarm.time": "08:00"}, confirm=lambda changes: False), [])
+        self.assertEqual(settings.change(watch, {"alarm.time": "06:00"}), [])
+        self.assertEqual(self.fake.files, before)
+
+    def test_bad_write_is_rolled_back(self):
+        watch = self.connect()
+        before = self.fake.files[settings.DEVICE]
+        self.fake.corrupt_next_write = True
+        with self.assertRaisesRegex(DeviceError, "previous settings were restored"):
+            settings.change(watch, {"alarm.mode": "off"}, now=NOW)
+        self.assertEqual(self.fake.files[settings.DEVICE], before)
+
+    def test_restore(self):
+        watch = self.connect()
+        settings.change(watch, {"alarm.time": "07:45"}, now=NOW)
+        settings.restore(watch, next(settings.backup_dir().iterdir()), NOW + timedelta(minutes=1))
+        self.assertEqual(settings.read_all(watch)["alarm.time"], "06:00")
+        wrong = self.dir / "x-UDEVSET.BPB"
+        wrong.write_bytes(b"not a backup")
+        with self.assertRaises(settings.SettingError):
+            settings.restore(watch, wrong)
+
+    def test_only_settings_files_are_writable(self):
+        with self.assertRaises(DeviceError):
+            settings.write_checked(self.connect(), "/DEVICE.BPB", b"", b"")
+
+
+class SyncTest(Base):
+    def test_incremental_copy(self):
+        old = "/U/0/20200101/ACT/A.BPB"
+        days = {f"/U/0/2026030{n}/ACT/A.BPB": b"abc" for n in range(1, 5)}
+        watch = self.connect({old: b"abc", "/SYS/FONT/BIG": b"font", **days})
+        root = self.dir / "copy"
+        self.assertIn(old, pull(watch, root).copied)
+        self.assertFalse((root / "SYS").exists())
+        self.fake.reads.clear()
+        self.fake.files["/U/0/20260304/ACT/A.BPB"] = b"xyz"  # same size, recent day
+        self.assertEqual(pull(watch, root).copied, ["/U/0/20260304/ACT/A.BPB"])
+        self.assertNotIn(old, self.fake.reads)
+        del self.fake.files[old]
+        pull(watch, root)
+        self.assertEqual((root / old[1:]).read_bytes(), b"abc")
+
+    def test_paths_cannot_leave_the_directory(self):
+        with self.assertRaises(ValueError):
+            pull(self.connect({"/../../evil": b"x"}), self.dir / "copy")
+        self.assertFalse((self.dir.parent / "evil").exists())
+
+
+class DataTest(Base):
+    def setUp(self):
+        super().setUp()
+        for name, content in session_files().items():
+            path = self.dir / name[1:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (self.session,) = data.sessions(self.dir)
+        self.exercises = data.exercises(self.session)
+
+    def test_points(self):
+        points = self.exercises[0].points
+        self.assertEqual([p.hr for p in points], [100, None, 120, 130])
+        self.assertEqual([p.altitude for p in points], [110, 111, 112, 113])
+        self.assertIsNone(points[3].speed)
+        self.assertEqual([p.lat for p in points], [None, 47.5, None, 47.6])
+        seconds = [(p.time - self.session.start).total_seconds() for p in points]
+        self.assertEqual(seconds, [0, 1, 12, 13])
+
+    def test_gpx(self):
+        root = ET.fromstring(export.gpx(self.session, self.exercises))
+        ns = {"g": export.GPX, "t": export.TPX}
+        points = root.findall(".//g:trkpt", ns)
+        self.assertEqual([p.get("lon") for p in points], ["-5.0000000", "-5.1000000"])
+        self.assertEqual(points[1].find("g:time", ns).text, "2026-03-01T09:00:13.000Z")
+        self.assertEqual(points[1].find(".//t:hr", ns).text, "130")
+        self.assertEqual(root.find("g:trk/g:name", ns).text, "Run & fun")
+
+    def test_tcx(self):
+        root = ET.fromstring(export.tcx(self.session, self.exercises))
+        ns = {"t": export.TCX}
+        self.assertEqual(root.find(".//t:Activity", ns).get("Sport"), "Running")
+        self.assertEqual(len(root.findall(".//t:Trackpoint", ns)), 4)
+
+    def test_sleep(self):
+        phases = [(0, -2), (600, -6), (4200, -5), (6000, -3)]
+        night = [wire.message(1, local(2026, 3, 1, 23, 0)), wire.message(2, local(2026, 3, 2, 1, 0))]
+        night += [wire.message(5, [wire.uint(1, at), wire.uint(2, state)]) for at, state in phases]
+        path = self.dir / "U/0/20260302/SLEEP/SLEEPRES.BPB"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(wire.serialize(night))
+        (day,) = data.days(self.dir)
+        self.assertEqual((day.date, day.sleep_start, day.sleep_end), ("2026-03-02", "23:00", "01:00"))
+        stages = (day.awake_minutes, day.deep_minutes, day.light_minutes, day.rem_minutes, day.sleep_minutes)
+        self.assertEqual(stages, (10, 60, 30, 20, 110))
+
+    def test_duration(self):
+        self.assertEqual(data.seconds(data.Msg(wire.serialize(clock(1, 2, 3, 500)))), 3723.5)
+
+
+class WebTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeWatch(session_files())
+        self.addCleanup(self.fake.close)
+        ports = [Port(self.fake.path, "Fake", "AAA")]
+        self.enterContext(mock.patch.object(cli, "find_ports", lambda: ports))
+        (self.dir / "copy/BBB/U").mkdir(parents=True)  # a second device, not connected
+        self.app = App(self.dir / "copy")
+        self.server = make_server(self.app, 0)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.cookie = f"nanuk-sync-{self.server.server_port}={self.app.token}"
+
+    def request(self, method, path, body=None, **headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body, {"Cookie": self.cookie, **headers})
+        response = connection.getresponse()
+        return response, response.read()
+
+    def post(self, path, value):
+        response, body = self.request("POST", path, json.dumps(value), **{"Content-Type": "application/json"})
+        return response.status, json.loads(body)
+
+    def test_access(self):
+        self.assertEqual(self.request("GET", "/api/AAA/history")[0].status, 200)
+        self.assertEqual(self.request("GET", "/api/AAA/history", Cookie="")[0].status, 403)
+        self.assertEqual(self.request("GET", "/?token=wrong", Cookie="")[0].status, 403)
+        self.assertEqual(self.request("GET", "/", Host="evil.test")[0].status, 403)
+        self.assertEqual(self.request("POST", "/api/AAA/sync", "{}", **{"Content-Type": "text/plain"})[0].status, 415)
+        response, _ = self.request("GET", f"/?token={self.app.token}", Cookie="")
+        self.assertEqual((response.status, response.getheader("Location")), (303, "/"))
+        self.assertIn("HttpOnly; SameSite=Strict", response.getheader("Set-Cookie"))
+
+    def test_language(self):
+        for headers, path, expected in (
+            ({"Accept-Language": "fr-FR,fr;q=0.9"}, "/api/texts", "Français"),
+            ({"Accept-Language": "fr"}, "/api/texts?lang=en", "English"),
+            ({}, "/api/texts", "English"),
+        ):
+            with self.subTest(path, **headers):
+                self.assertEqual(json.loads(self.request("GET", path, **headers)[1])["language"], expected)
+        body = self.request("GET", "/api/BBB/settings", **{"Accept-Language": "fr"})[1]
+        self.assertIn("n'est pas branché", json.loads(body)["error"])
+        self.assertEqual(json.loads(self.request("GET", "/api/app")[1])["languages"], i18n.languages())
+
+    def test_sync_then_browse(self):
+        status, result = self.post("/api/AAA/sync", {})
+        self.assertEqual((status, result["copied"]), (200, 8))
+        history = json.loads(self.request("GET", "/api/AAA/history")[1])
+        session_id = history["sessions"][0]["id"]
+        detail = json.loads(self.request("GET", f"/api/AAA/session/{session_id}")[1])
+        self.assertEqual(detail["exercises"][0]["points"]["hr"], [100, None, 120, 130])
+        response, body = self.request("GET", f"/export/AAA/{session_id}.gpx")
+        self.assertIn(f'filename="{session_id}.gpx"', response.getheader("Content-Disposition"))
+        self.assertIn(b"<gpx", body)
+        self.assertEqual(self.request("GET", "/api/AAA/session/0-0")[0].status, 404)
+
+    def test_devices_are_kept_apart(self):
+        self.post("/api/AAA/sync", {})
+        devices = json.loads(self.request("GET", "/api/devices")[1])
+        self.assertEqual([(d["serial"], d["connected"]) for d in devices], [("AAA", True), ("BBB", False)])
+        self.assertEqual(json.loads(self.request("GET", "/api/BBB/history")[1]), {"sessions": [], "days": []})
+        self.assertEqual(self.request("GET", "/api/BBB/settings")[0].status, 503)
+        for path in ("/api/../history", "/api/%2e%2e/history", "/api/..%2fAAA/history", "/export/%2e%2e/1-1.gpx"):
+            with self.subTest(path):
+                self.assertIn(self.request("GET", path)[0].status, (400, 404))
+
+    def test_settings(self):
+        self.assertEqual(self.post("/api/AAA/settings", {"weight": "9999"})[0], 400)
+        self.assertEqual(self.post("/api/AAA/settings", {"weight": 80})[0], 400)
+        self.assertEqual(self.post("/api/AAA/settings", ["weight"])[0], 400)
+        status, result = self.post("/api/AAA/settings", {"alarm.time": "07:15"})
+        self.assertEqual((status, result["changed"][0]["new"]), (200, "07:15"))
+        values = {s["key"]: s["value"] for s in json.loads(self.request("GET", "/api/AAA/settings")[1])["settings"]}
+        self.assertEqual(values["alarm.time"], "07:15")
+
+
+if __name__ == "__main__":
+    unittest.main()

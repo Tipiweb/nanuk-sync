@@ -1,0 +1,5 @@
+# Polar watches: give access to the logged-in user, and keep ModemManager from
+# sending modem commands to the watch.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0da4", TAG+="uaccess", ENV{ID_MM_PORT_IGNORE}="1"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0da4", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0da4", ENV{ID_MM_DEVICE_IGNORE}="1"

@@ -1,0 +1,232 @@
+"""A simulated watch behind a pseudo-terminal, and builders for its files."""
+
+import gzip
+import os
+import struct
+import threading
+import tty
+
+from nanuk_sync import wire
+from nanuk_sync.device import GET, MAX_PAYLOAD, PUT
+
+
+def date(y, m, d):
+    return [wire.uint(1, y), wire.uint(2, m), wire.uint(3, d)]
+
+
+def clock(h, m, s=0, ms=0):
+    return [wire.uint(1, h), wire.uint(2, m), wire.uint(3, s), wire.uint(4, ms)]
+
+
+def local(y, mo, d, h, mi, s=0, offset=60):
+    return [wire.message(1, date(y, mo, d)), wire.message(2, clock(h, mi, s)), wire.uint(3, 0), wire.uint(4, offset)]
+
+
+def packed(number, values, fmt=None):
+    if fmt:
+        return wire.Field(number, wire.BYTES, b"".join(struct.pack(fmt, v) for v in values))
+    return wire.Field(number, wire.BYTES, b"".join(wire.write_varint(v) for v in values))
+
+
+def device_settings():
+    return wire.serialize(
+        [
+            wire.message(1, [wire.uint(4, 1), wire.uint(11, 2), wire.uint(99, 7)]),
+            wire.message(2, [wire.uint(1, 3), wire.message(2, clock(6, 0))]),
+            wire.message(20, [wire.uint(1, 0)]),
+            wire.text(77, "unknown field"),
+            wire.message(101, local(2026, 1, 1, 0, 0)[:2] + [wire.uint(3, 0)]),
+        ]
+    )
+
+
+def preferences():
+    return wire.serialize(
+        [
+            wire.message(1, [wire.message(1, [wire.text(1, "fr")]), wire.uint(2, 1)]),
+            wire.message(101, local(2026, 1, 1, 0, 0)[:2] + [wire.uint(3, 0)]),
+        ]
+    )
+
+
+def physical():
+    stamp = wire.message(2, local(2026, 1, 1, 0, 0)[:2] + [wire.uint(3, 0)])
+    return wire.serialize(
+        [
+            wire.message(3, [wire.float32(1, 70.0), stamp, wire.uint(3, 0)]),
+            wire.message(17, [wire.uint(1, 480), stamp]),
+            wire.text(50, "x" * 700),  # longer than one frame
+            wire.message(100, local(2026, 1, 1, 0, 0)[:2] + [wire.uint(3, 0)]),
+        ]
+    )
+
+
+def session_files(prefix="/U/0/20260301/E/100000/"):
+    """Four seconds of running with a ten second pause after the second one."""
+    start = local(2026, 3, 1, 10, 0)
+    pause = wire.message(30, [wire.message(1, clock(0, 0, 1, 500)), wire.message(2, clock(0, 0, 10))])
+    samples = [
+        wire.message(1, [wire.uint(3, 1)]),
+        packed(2, [100, 0, 120, 130]),
+        packed(6, [10.0, 11.0], "<f"),
+        packed(6, [12.0, 13.0], "<f"),
+        wire.message(7, [wire.uint(1, 0), wire.float32(2, 5.0), wire.uint(3, 2)]),
+        wire.message(7, [wire.uint(1, 2), wire.float32(2, 100.0), wire.uint(3, 2)]),
+        packed(9, [3.6, 7.2, 7.2, 7.2], "<f"),
+        wire.message(10, [wire.uint(1, 3), wire.uint(2, 3)]),
+        pause,
+    ]
+    route = [packed(1, [1000, 3000]), packed(2, [47.5, 47.6], "<d"), packed(3, [-5.0, -5.1], "<d"), packed(4, [20, 22])]
+    name = wire.message(3, [wire.message(1, [wire.text(1, "en")]), wire.message(2, [wire.text(1, "Run & fun")])])
+    return {
+        prefix + "TSESS.BPB": wire.serialize(
+            [
+                wire.message(1, start),
+                wire.uint(2, 1),
+                wire.message(5, clock(0, 0, 4)),
+                wire.float32(6, 8.0),
+                wire.uint(7, 3),
+                wire.message(8, [wire.uint(1, 117), wire.uint(2, 130)]),
+            ]
+        ),
+        prefix + "00/BASE.BPB": wire.serialize(
+            [
+                wire.message(1, start),
+                wire.message(2, clock(0, 0, 4)),
+                wire.message(3, [wire.uint(1, 1)]),
+                wire.float32(4, 8.0),
+                wire.uint(5, 3),
+            ]
+        ),
+        prefix + "00/SPORT.BPB": wire.serialize([wire.message(1, [wire.uint(1, 1)]), name]),
+        prefix + "00/SAMPLES.GZB": gzip.compress(wire.serialize(samples)),
+        prefix + "00/ROUTE.GZB": gzip.compress(wire.serialize(route)),
+    }
+
+
+DISK = wire.serialize([wire.uint(1, 512), wire.uint(2, 25000), wire.uint(3, 10000)])
+
+
+class FakeWatch:
+    """Speaks the frame protocol on a pseudo-terminal, from a dict of files."""
+
+    def __init__(self, files=None):
+        self.files = {
+            "/U/0/S/UDEVSET.BPB": device_settings(),
+            "/U/0/S/PREFS.BPB": preferences(),
+            "/U/0/S/PHYSDATA.BPB": physical(),
+            **(files or {}),
+        }
+        self.queries = []
+        self.reads = []
+        self.corrupt_next_write = False
+        self.clock = wire.serialize([wire.message(1, date(2020, 1, 1)), wire.message(2, clock(0, 0)), wire.uint(3, 0)])
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        self.path = os.ttyname(self.slave)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        os.close(self.slave)
+        self.thread.join(2)
+        os.close(self.master)
+
+    def _take(self, size):
+        data = b""
+        while len(data) < size:
+            data += os.read(self.master, size - len(data))
+        return data
+
+    def _frame(self):
+        flags, *length = self._take(3)
+        return flags, self._take(int.from_bytes(bytes(length), "little"))
+
+    def _put(self, flags, payload):
+        os.write(self.master, bytes([flags]) + len(payload).to_bytes(2, "little") + payload)
+
+    def _status(self, code):
+        self._put(1, code.to_bytes(2, "little"))
+
+    def _run(self):
+        try:
+            while True:
+                flags, message = self._frame()
+                first = True
+                while flags & 8:
+                    self._put(9 if first else 8, b"")
+                    first = False
+                    flags, more = self._frame()
+                    message += more
+                self._answer(message)
+        except OSError:
+            pass  # the terminal was closed
+
+    def _reply(self, data):
+        self._put(7, b"\x03\x08\x32")  # a battery notification in the middle
+        chunks = [data[i : i + MAX_PAYLOAD] for i in range(0, len(data), MAX_PAYLOAD)] or [b""]
+        for i, chunk in enumerate(chunks):
+            last = i == len(chunks) - 1
+            self._put(4 | (0 if i else 1) | (0 if last else 8), chunk)
+            if not last:
+                assert self._frame() == (8, b"")
+
+    def _answer(self, message):
+        head = int.from_bytes(message[:2], "little")
+        if head & 0x8000:
+            query = head & 0x7FFF
+            self.queries.append(query)
+            if query == 3:
+                self.clock = message[2:]
+            answers = {4: self.clock, 5: DISK, 8: wire.serialize([wire.uint(1, 80)])}
+            self._reply(answers.get(query, b""))
+            return
+        operation = {f.number: f.value for f in wire.parse(message[2 : 2 + head])}
+        command, path, content = operation[1], operation[2].decode(), message[2 + head :]
+        if command == GET and path.endswith("/"):
+            sizes = {}
+            for name, data in self.files.items():
+                if name.startswith(path):
+                    child, slash, _ = name[len(path) :].partition("/")
+                    sizes[child + slash] = 0 if slash else len(data)
+            entries = [wire.message(1, [wire.text(1, n), wire.uint(2, s)]) for n, s in sizes.items()]
+            self._reply(wire.serialize(entries))
+        elif path not in self.files:
+            self._status(106 if command == PUT else 103)
+        elif command == GET:
+            self.reads.append(path)
+            self._reply(self.files[path])
+        else:
+            self.files[path] = content[:-1] if self.corrupt_next_write else content
+            self.corrupt_next_write = False
+            self._reply(b"")
+
+
+class FakeLoop(FakeWatch):
+    """The same files behind the 64-byte packets of older devices."""
+
+    def _run(self):
+        try:
+            while True:
+                packet = self._take(64)
+                assert packet[0] == 1
+                self._answer(packet[3 : 3 + (packet[1] >> 2) - 2])
+        except OSError:
+            pass
+
+    def _send(self, payload, flags, number):
+        packet = bytes([0x11, len(payload) + 1 << 2 | flags, number]) + payload
+        os.write(self.master, packet.ljust(64, b"\0"))
+
+    def _status(self, code):
+        self._send(code.to_bytes(2, "little") + b"\0", 0, 0)
+
+    def _reply(self, data):
+        self._send(b"\x03\x08\x32\0", 2, 0)
+        data = b"\0\0" + data + b"\0"
+        chunks = [data[i : i + 61] for i in range(0, len(data), 61)]
+        for i, chunk in enumerate(chunks):
+            more = i < len(chunks) - 1
+            self._send(chunk, int(more), i & 0xFF)
+            if more:
+                assert self._take(64)[:3] == bytes([1, 5, i & 0xFF])

@@ -1,0 +1,35 @@
+name: Bug / Problème
+description: Something does not work / Quelque chose ne marche pas
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or French, as you prefer. En français ou en anglais, au choix.
+
+        **Never attach files from your watch or GPX/TCX exports: they hold health data and places.**
+        **Ne joignez jamais de fichiers de votre montre ni d'exports GPX/TCX : ils contiennent des données de santé et des lieux.**
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect? / Que se passe-t-il, et qu'attendiez-vous ?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Command or steps, and full message / Commande ou étapes, et message complet
+      description: Remove serial numbers. / Retirez les numéros de série.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device / Appareil
+      placeholder: Grit X Pro
+  - type: input
+    id: version
+    attributes:
+      label: nanuk --version, Python, Linux
+      placeholder: Nanuk Sync 0.1.0, Python 3.14, Ubuntu 26.04

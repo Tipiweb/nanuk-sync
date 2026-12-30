@@ -1,0 +1,289 @@
+"""Command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from . import __version__, data, i18n, settings, wire
+from .device import DeviceError, Port, Watch, find_ports
+from .export import FORMATS
+from .i18n import t
+from .sync import pull
+
+CLOCK_TOLERANCE = 2  # seconds
+
+
+def default_dir() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    return Path(base) / "nanuk-sync"
+
+
+def choose_port(device: str | None = None) -> Port:
+    """Find the only connected device, or the one with this serial or path."""
+    ports = [p for p in find_ports() if device in (None, p.serial, p.path)]
+    if not ports:
+        raise DeviceError(t("error.device_not_connected", device=device) if device else t("error.no_device"))
+    if len(ports) > 1:
+        choices = ", ".join(f"{p.serial} ({p.product})" for p in ports)
+        raise DeviceError(t("error.several_devices", choices=choices))
+    return ports[0]
+
+
+def open_watch(port: Port) -> Watch:
+    return Watch(port.path, port.hid)
+
+
+def copied_dir(args) -> Path:
+    """The local copy to read: the only one, or the one asked for."""
+    found = data.devices(args.dir)
+    if args.device:
+        if args.device not in found:
+            raise DeviceError(t("error.no_copy", device=args.device, directory=args.dir))
+        return args.dir / args.device
+    if not found:
+        raise DeviceError(t("error.nothing_copied", directory=args.dir))
+    if len(found) > 1:
+        choices = ", ".join(f"{serial} ({name})" for serial, name in found.items())
+        raise DeviceError(t("error.several_copies", choices=choices))
+    return args.dir / next(iter(found))
+
+
+def fix_clock(watch: Watch) -> float | None:
+    """Set the clock if it is off. Return how far off it was, in seconds."""
+    now = datetime.now().astimezone()
+    clock = watch.clock()
+    if clock is None:
+        return None
+    drift = (clock.replace(tzinfo=None) - now.replace(tzinfo=None)).total_seconds()
+    if abs(drift) > CLOCK_TOLERANCE or clock.utcoffset() != now.utcoffset():
+        watch.set_clock(datetime.now().astimezone())
+    return drift
+
+
+def _duration(value: float) -> str:
+    minutes, seconds = divmod(round(value), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def cmd_info(args) -> None:
+    ports = [choose_port(args.device)] if args.device else find_ports() or [choose_port()]
+    for port in ports:
+        print(t("cli.device", product=port.product, serial=port.serial, path=port.path))
+        with open_watch(port) as watch:
+            if watch.read_only:
+                print(f"  {t('cli.read_only')}")
+                continue
+            free, total = watch.disk()
+            storage = t("cli.storage_value", free=f"{free / 1e6:.1f}", total=f"{total / 1e6:.1f}")
+            print(f"  {t('cli.battery'):9} {watch.battery()} %")
+            print(f"  {t('cli.clock'):9} {watch.clock():%Y-%m-%d %H:%M:%S %z}")
+            print(f"  {t('cli.storage'):9} {storage}")
+
+
+def cmd_sync(args) -> None:
+    show = sys.stderr.isatty()
+    port = choose_port(args.device)
+    target = data.device_dir(args.dir, port.serial)
+    with open_watch(port) as watch:
+        report = pull(
+            watch,
+            target,
+            args.all,
+            lambda path: print(f"\r\033[K{path}", end="", file=sys.stderr, flush=True) if show else None,
+        )
+        if show:
+            print("\r\033[K", end="", file=sys.stderr)
+        print(t("cli.copied", n=len(report.copied), unchanged=report.unchanged, directory=target))
+        if report.refused:
+            print(t("cli.refused", n=len(report.refused)))
+        if not args.no_clock and (drift := fix_clock(watch)) is not None:
+            print(t("cli.clock_checked", drift=f"{drift:+.0f}"))
+
+
+def cmd_sessions(args) -> None:
+    for s in data.sessions(copied_dir(args), i18n.language()):
+        print(
+            f"{s.id}  {s.start:%Y-%m-%d %H:%M}  {_duration(s.duration):>8}  "
+            f"{s.distance / 1000:6.2f} km  {s.hr_avg or '-':>3} bpm  {s.name or s.sport}"
+        )
+
+
+def cmd_export(args) -> None:
+    lang = i18n.language()
+    found = data.sessions(copied_dir(args), lang)
+    if args.session:
+        unknown = set(args.session) - {s.id for s in found}
+        if unknown:
+            raise settings.SettingError(t("error.unknown_session", ids=", ".join(sorted(unknown))))
+        found = [s for s in found if s.id in args.session]
+    args.output.mkdir(parents=True, exist_ok=True)
+    for session in found:
+        target = args.output / f"{session.id}.{args.format}"
+        target.write_bytes(FORMATS[args.format](session, data.exercises(session, lang)))
+        print(target)
+
+
+def cmd_days(args) -> None:
+    names = [name for name in data.Day.__dataclass_fields__]
+    writer = csv.writer(sys.stdout)
+    writer.writerow(names)
+    for day in data.days(copied_dir(args)):
+        writer.writerow(getattr(day, name) for name in names)
+
+
+def _hint(kind) -> str:
+    allowed = kind.describe()
+    if allowed["type"] == "choice":
+        return ", ".join(allowed["choices"])
+    if allowed["type"] == "number":
+        return t("cli.range", low=allowed["min"], high=allowed["max"], unit=allowed["unit"])
+    return "HH:MM"
+
+
+def cmd_settings(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        for key, value in settings.read_all(watch).items():
+            if value is not None:
+                setting = settings.SETTINGS[key]
+                name = f"{t(f'group.{setting.group}')} > {t(f'setting.{key}')}"
+                print(f"{key:17} {value:12} {name} ({_hint(setting.kind)})")
+
+
+def _confirm(changes) -> bool:
+    for c in changes:
+        print(f"{c.key}: {c.old} -> {c.new}")
+    return input(t("cli.confirm")).strip().lower() in ("y", "yes", *t("cli.yes").split())
+
+
+def cmd_set(args) -> None:
+    changes = {}
+    for item in args.change:
+        key, separator, value = item.partition("=")
+        if not separator:
+            raise settings.SettingError(t("error.expected_pair", item=item))
+        changes[key.strip()] = value.strip()
+    with open_watch(choose_port(args.device)) as watch:
+        done = settings.change(watch, changes, (lambda changes: True) if args.yes else _confirm)
+    print(t("cli.changed", n=len(done)))
+    if done:
+        print(t("cli.backup", directory=settings.backup_dir()))
+
+
+def cmd_restore(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        print(t("cli.restored", file=settings.restore(watch, args.backup)))
+
+
+def cmd_clock(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        if args.set:
+            watch.set_clock(datetime.now().astimezone())
+        clock = watch.clock()
+        if clock is None:
+            raise DeviceError(t("error.no_clock"))
+        print(f"{clock:%Y-%m-%d %H:%M:%S %z}")
+
+
+def cmd_ls(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        for entry in watch.listdir(args.path):
+            print(f"{'' if entry.is_dir else entry.size:>10}  {entry.name}")
+
+
+def cmd_get(args) -> None:
+    with open_watch(choose_port(args.device)) as watch:
+        content = watch.read(args.path)
+    target = args.output or Path(args.path.rsplit("/", 1)[1])
+    target.write_bytes(content)
+    print(target)
+
+
+def cmd_web(args) -> None:
+    from .web import serve
+
+    serve(args.dir, args.http_port, not args.no_browser)
+
+
+class _Parser(argparse.ArgumentParser):
+    """An argument parser with translated headings."""
+
+    def __init__(self, **options):
+        super().__init__(add_help=False, **options)
+        self._positionals.title = t("cli.arguments")
+        self._optionals.title = t("cli.options")
+        self.add_argument("-h", "--help", action="help", help=t("cli.help.help"))
+
+
+def parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="nanuk", description=t("cli.description"))
+    p.add_argument("--version", action="version", version=f"Nanuk Sync {__version__}", help=t("cli.help.version"))
+    p.add_argument("--lang", choices=i18n.languages(), help=t("cli.help.lang"))
+    p.add_argument("--device", metavar=t("cli.serial"), help=t("cli.help.device"))
+    directory = default_dir()
+    p.add_argument("--dir", type=Path, default=directory, help=t("cli.help.dir", directory=directory))
+    sub = p.add_subparsers(required=True, metavar=t("cli.command"), title=t("cli.commands"))
+
+    def command(name: str, function):
+        help = t(f"cli.help.{name}")
+        c = sub.add_parser(name, help=help, description=help)
+        c.set_defaults(function=function)
+        return c
+
+    command("info", cmd_info)
+    c = command("sync", cmd_sync)
+    c.add_argument("--all", action="store_true", help=t("cli.help.all"))
+    c.add_argument("--no-clock", action="store_true", help=t("cli.help.no_clock"))
+    command("sessions", cmd_sessions)
+    c = command("export", cmd_export)
+    c.add_argument("session", nargs="*", help=t("cli.help.session"))
+    c.add_argument("-f", "--format", choices=FORMATS, default="gpx", help=t("cli.help.format"))
+    c.add_argument("-o", "--output", type=Path, default=Path("."), help=t("cli.help.output"))
+    command("days", cmd_days)
+    command("settings", cmd_settings)
+    c = command("set", cmd_set)
+    c.add_argument("change", nargs="+", metavar=t("cli.pair"))
+    c.add_argument("-y", "--yes", action="store_true", help=t("cli.help.yes"))
+    c = command("restore", cmd_restore)
+    c.add_argument("backup", type=Path, help=t("cli.help.backup"))
+    c = command("clock", cmd_clock)
+    c.add_argument("--set", action="store_true", help=t("cli.help.set_clock"))
+    c = command("ls", cmd_ls)
+    c.add_argument("path", nargs="?", default="/", help=t("cli.help.path"))
+    c = command("get", cmd_get)
+    c.add_argument("path", help=t("cli.help.path"))
+    c.add_argument("output", nargs="?", type=Path, help=t("cli.help.target"))
+    c = command("web", cmd_web)
+    c.add_argument("--http-port", type=int, default=8017, help=t("cli.help.http_port"))
+    c.add_argument("--no-browser", action="store_true", help=t("cli.help.no_browser"))
+    return p
+
+
+def _choose_language(argv: list[str] | None) -> None:
+    """Look for --lang first, since the parser itself is translated."""
+    early = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    early.add_argument("--lang")
+    wanted = early.parse_known_args(argv)[0].lang
+    i18n.use(i18n.match([wanted]) if wanted else i18n.system_language())
+
+
+def explain(error: Exception) -> str:
+    return t("error.protocol", detail=error) if isinstance(error, wire.WireError) else str(error)
+
+
+def main(argv: list[str] | None = None) -> int:
+    _choose_language(argv)
+    args = parser().parse_args(argv)
+    try:
+        args.function(args)
+    except (DeviceError, ValueError, OSError) as e:
+        print(f"nanuk: {explain(e)}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0

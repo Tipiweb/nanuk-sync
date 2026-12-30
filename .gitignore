@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Never commit data from a watch: it holds health data and GPS tracks.
+*.BPB
+*.GZB
+*.gpx
+*.tcx

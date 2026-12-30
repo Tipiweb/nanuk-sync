@@ -1,0 +1,46 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run ruff==0.17.8 check --output-format github .
+      - run: pipx run ruff==0.17.8 format --check .
+      - run: node --check --input-type=module < src/nanuk_sync/static/app.js
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover tests
+        env:
+          PYTHONPATH: src
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run build
+      - run: pipx install dist/*.whl
+      - name: The installed command has its texts and pages
+        run: |
+          nanuk --lang fr --help
+          nanuk web --no-browser > address.txt &
+          sleep 3
+          curl -sfL -c cookies -b cookies "$(head -1 address.txt)" | grep "Nanuk Sync"

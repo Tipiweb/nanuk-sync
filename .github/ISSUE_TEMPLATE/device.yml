@@ -1,0 +1,40 @@
+name: Device report / Retour sur un appareil
+description: Tell us how another Polar model behaves / Dites-nous comment se comporte un autre modèle Polar
+title: "Device: "
+labels: [device]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reading is safe to try. Changing settings on an untested model is at your own risk.
+        La lecture est sans danger. Modifier les réglages d'un modèle non testé est à vos risques.
+
+        **Never attach files from your watch. / Ne joignez jamais de fichiers de votre montre.**
+  - type: input
+    id: model
+    attributes:
+      label: Model / Modèle
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: nanuk info, lsusb -d 0da4:, nanuk ls /
+      description: Remove the serial number. / Retirez le numéro de série.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works / Ce qui marche
+      options:
+        - label: nanuk sync
+        - label: nanuk sessions
+        - label: nanuk days
+        - label: nanuk clock --set
+        - label: nanuk set (seen on the screen of the watch / vu sur l'écran de la montre)
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes / Remarques

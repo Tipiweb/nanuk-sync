@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nanuk-sync"
+description = "Sync, export and configure Polar watches over USB on Linux"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+authors = [{ name = "The Nanuk Sync contributors" }]
+keywords = ["polar", "watch", "usb", "gpx", "tcx", "heart-rate", "sleep"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Environment :: Web Environment",
+  "Natural Language :: English",
+  "Natural Language :: French",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Source = "https://github.com/Tipiweb/nanuk-sync"
+Issues = "https://github.com/Tipiweb/nanuk-sync/issues"
+Changelog = "https://github.com/Tipiweb/nanuk-sync/blob/main/CHANGELOG.md"
+
+[project.scripts]
+nanuk = "nanuk_sync.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "nanuk_sync.__version__" }
+
+[tool.setuptools.package-data]
+nanuk_sync = ["locales/*.json", "static/*"]
+
+[tool.ruff]
+line-length = 120

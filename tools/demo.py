@@ -1,0 +1,156 @@
+"""Run the web app with two simulated devices and invented data.
+
+    python3 tools/demo.py [--http-port 8018] [--no-browser]
+
+Nothing real is read or written: the data lives in a temporary directory.
+"""
+
+import gzip
+import math
+import os
+import random
+import sys
+import tempfile
+from argparse import ArgumentParser
+from datetime import datetime, timedelta
+from itertools import pairwise
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+
+from fake import FakeLoop, FakeWatch, clock, date, local, packed
+
+from nanuk_sync import cli, i18n, wire
+from nanuk_sync.device import Port
+from nanuk_sync.web import serve
+
+DAYS = 28
+SPORTS = {
+    1: {"en": "Running", "fr": "Course à pied"},
+    2: {"en": "Cycling", "fr": "Cyclisme"},
+    11: {"en": "Hiking", "fr": "Randonnée"},
+}
+
+
+def device(name):
+    return wire.serialize([wire.text(7, name)])
+
+
+def activity(day, steps):
+    fields = [wire.message(1, date(day.year, day.month, day.day)), wire.uint(2, steps), wire.uint(3, steps // 25)]
+    return wire.serialize([*fields, wire.uint(5, 1600), wire.float32(8, steps * 0.75)])
+
+
+def sleep(rng, day):
+    begin = datetime(day.year, day.month, day.day, 22, 30) - timedelta(days=1) + timedelta(minutes=rng.randrange(75))
+    at, phases = 0, [(0, -2)]
+    at += rng.randrange(5, 15) * 60
+    for cycle in range(5):
+        for state, low, high in (
+            (-5, 25, 45),
+            (-6, 30 - 5 * cycle, 45 - 7 * cycle),
+            (-5, 10, 20),
+            (-3, 10, 20 + 4 * cycle),
+        ):
+            phases.append((at, state))
+            at += rng.randrange(low, high) * 60
+    end = begin + timedelta(seconds=at)
+    times = [
+        wire.message(n, local(t.year, t.month, t.day, t.hour, t.minute, t.second)) for n, t in ((1, begin), (2, end))
+    ]
+    return wire.serialize([*times, *(wire.message(5, [wire.uint(1, a), wire.uint(2, s)]) for a, s in phases)])
+
+
+def session(rng, start, sport, minutes, speed, heart):
+    """A loop with hills around Nuuk, Greenland."""
+    count = minutes * 60
+    turn = [2 * math.pi * i / count for i in range(count)]
+    speeds = [speed * (1 + 0.15 * math.sin(5 * a) + rng.gauss(0, 0.02)) for a in turn]
+    hearts = [round(heart * (1 - 0.35 * math.exp(-i / 150)) + 9 * math.sin(5 * a + 2)) for i, a in enumerate(turn)]
+    heights = [60 + 45 * math.sin(a - 1) + 14 * math.sin(4 * a) for a in turn]
+    distance = sum(speeds) / 3.6
+    radius = distance / (2 * math.pi) / 111_000
+    radii = [radius * (1 + 0.28 * math.sin(3 * a) + 0.1 * math.sin(7 * a + 1)) for a in turn]
+    latitude = [64.175 + r * math.sin(a) for r, a in zip(radii, turn)]
+    longitude = [-51.70 + r * math.cos(a) / math.cos(math.radians(64.175)) for r, a in zip(radii, turn)]
+
+    moment = local(start.year, start.month, start.day, start.hour, start.minute)
+    duration = clock(minutes // 60, minutes % 60)
+    average, highest, calories = sum(hearts) // count, max(hearts), minutes * 11
+    climb = sum(max(0, b - a) for a, b in pairwise(heights))
+    names = [
+        wire.message(3, [wire.message(1, [wire.text(1, code)]), wire.message(2, [wire.text(1, name)])])
+        for code, name in SPORTS[sport].items()
+    ]
+    prefix = f"/U/0/{start:%Y%m%d}/E/{start:%H%M%S}/"
+    totals = [wire.float32(6, distance), wire.uint(7, calories)]
+    heart_rates = wire.message(8, [wire.uint(1, average), wire.uint(2, highest)])
+    base = [wire.message(3, [wire.uint(1, sport)]), wire.float32(4, distance), wire.uint(5, calories)]
+    base += [wire.float32(10, climb), wire.float32(11, climb)]
+    samples = [wire.message(1, [wire.uint(3, 1)]), packed(2, hearts), packed(6, heights, "<f"), packed(9, speeds, "<f")]
+    route = [packed(1, [i * 1000 for i in range(count)]), packed(2, latitude, "<d"), packed(3, longitude, "<d")]
+    return {
+        prefix + "TSESS.BPB": wire.serialize(
+            [wire.message(1, moment), wire.message(5, duration), *totals, heart_rates]
+        ),
+        prefix + "00/BASE.BPB": wire.serialize([wire.message(1, moment), wire.message(2, duration), *base]),
+        prefix + "00/STATS.BPB": wire.serialize([wire.message(1, [wire.uint(2, average), wire.uint(3, highest)])]),
+        prefix + "00/SPORT.BPB": wire.serialize([wire.message(1, [wire.uint(1, sport)]), *names]),
+        prefix + "00/SAMPLES.GZB": gzip.compress(wire.serialize(samples)),
+        prefix + "00/ROUTE.GZB": gzip.compress(wire.serialize(route)),
+    }
+
+
+def watch_files(rng, today):
+    files = {"/DEVICE.BPB": device("Demo watch")}
+    for ago in range(DAYS):
+        day = today - timedelta(days=ago)
+        folder = f"/U/0/{day:%Y%m%d}"
+        files[f"{folder}/DSUM/DSUM.BPB"] = activity(day, rng.randrange(4000, 15000))
+        files[f"{folder}/SLEEP/SLEEPRES.BPB"] = sleep(rng, day)
+        beat = 60000 // rng.randrange(48, 56)
+        files[f"{folder}/NR/NR.BPB"] = wire.serialize([wire.uint(8, beat), wire.uint(9, rng.randrange(45, 75))])
+    plan = (
+        (1, 1, 42, 10.8, 152),
+        (4, 11, 95, 4.6, 118),
+        (8, 2, 70, 24.5, 138),
+        (11, 1, 30, 12.1, 164),
+        (16, 1, 55, 10.2, 148),
+    )
+    for ago, *details in plan:
+        files |= session(rng, today.replace(hour=17, minute=5) - timedelta(days=ago), *details)
+    return files
+
+
+def main():
+    options = ArgumentParser(description="Nanuk Sync with simulated devices")
+    options.add_argument("--http-port", type=int, default=8018)
+    options.add_argument("--no-browser", action="store_true")
+    args = options.parse_args()
+
+    i18n.use(i18n.system_language())
+    rng = random.Random(1)
+    today = datetime.now().replace(minute=0, second=0, microsecond=0)
+    old = {"/DEVICE.BPB": device("Demo band")}
+    for ago in range(200, 210):
+        day = today - timedelta(days=ago)
+        old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, rng.randrange(3000, 12000))
+    ports = [
+        Port(FakeWatch(watch_files(rng, today)).path, "Demo watch", "DEMO0001"),
+        Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),
+    ]
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        mock.patch.dict(os.environ, XDG_STATE_HOME=f"{directory}/state"),
+        mock.patch.object(cli, "find_ports", lambda: ports),
+    ):
+        try:
+            serve(Path(directory) / "data", args.http_port, not args.no_browser)
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
