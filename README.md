@@ -2,7 +2,7 @@
 
 [Français](README.fr.md)
 
-Your Polar watch, over USB, on Linux and macOS, without a Polar account and without the cloud. Nanuk is the polar
+Your Polar watch, over USB, on Linux and macOS (and over Bluetooth on Linux, experimental), without a Polar account and without the cloud. Nanuk is the polar
 bear in Inuktitut.
 
 - copy training sessions, sleep, activity and recovery data from the watch
@@ -52,6 +52,7 @@ To install the version in development: `uv tool install git+https://github.com/T
 ```sh
 nanuk web                       # open the web app
 nanuk sync                      # copy new data, set the clock if it is off
+nanuk sync --bluetooth          # copy from a paired watch without a cable (Linux, experimental)
 nanuk auto                      # copy by itself, each time the watch is plugged in
 nanuk sessions                  # list sessions
 nanuk export -f gpx -o ~/gpx    # export them all
@@ -86,6 +87,24 @@ ever deleted, on the watch or on the computer, and a backup still contains every
 or unplugged watch is tried again later, and a desktop notification ends a copy when that is simple.
 `nanuk auto --install` starts it at login, and `nanuk auto --uninstall` removes that. While the automatic copy runs,
 the web app cannot use the watch, and the other way round: a port is opened exclusively.
+
+### Bluetooth
+
+On Linux, `nanuk sync --bluetooth` copies from a recent watch without a cable, into the same folder as over USB. Pair
+the watch first: close Polar Flow on the phone and turn off its Bluetooth, choose *Pair and sync phone* on the watch,
+then pick the watch in the Bluetooth settings of the computer.
+
+- Nanuk announces a sync to the watch, as Polar Flow does, then only reads: the clock, the settings and the routes still
+  need the cable, and `nanuk auto` and the web app use USB.
+- If the watch cannot be reached, open *Pair and sync phone* on it again.
+- If the connection is lost, the files already copied are kept, and the next copy does not read the past days again.
+- The first copy goes through all the days of the watch and takes several minutes. The next copies over Bluetooth look
+  only at the last days, at the days that are missing on the computer and at the files that grew.
+- The day in progress can be incomplete. A later copy completes it.
+
+**Experimental**: a Grit X Pro gave all its files, 305 days and 5.8 MB, in under seven minutes, and the past days were
+the same as over USB. The next copy took 37 seconds. No other watch has been tried. Whether this changes what Polar Flow
+copies next is not known.
 
 ### Changing settings
 

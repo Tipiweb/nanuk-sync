@@ -5,6 +5,7 @@
 | `wire.py` | reads and writes protobuf messages without a schema, keeping unknown fields |
 | `device.py` | finds the devices, and speaks the file protocol over serial or HID |
 | `macos.py` | on macOS: finds the watches (ioreg, IOKit) and opens them; macOS folders |
+| `bluetooth.py` | on Linux: finds the paired watches through BlueZ and reads their files over Bluetooth |
 | `sync.py` | copies new files to the computer; never writes to the watch |
 | `auto.py` | `nanuk auto`: copies by itself when a watch is plugged in, and starts at login |
 | `data.py` | turns the copied files into sessions, points, days and nights |
@@ -51,11 +52,27 @@
 |---|---|
 | `~/.local/share/nanuk-sync/<serial>/` | copy of the watch, with its own paths |
 | `~/.local/share/nanuk-sync/<serial>/start-date.json` | first day shown and copied, when one was set |
+| `~/.local/share/nanuk-sync/<serial>/settled.json` | the day before which the copied days were already over; a copy over Bluetooth does not list them again |
 | `~/.local/state/nanuk-sync/backups/` | settings files saved before each change |
 | `~/.config/systemd/user/nanuk-sync-auto.service`, or `~/Library/LaunchAgents/nanuk-sync-auto.plist` | the file that starts `nanuk auto` at login, when `--install` was used |
 
 `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected. On macOS, both live under
 `~/Library/Application Support/nanuk-sync/`: the copies in it, the settings backups in its `backups` folder.
+
+## Bluetooth
+
+`cli.choose_port` asks `bluetooth.find_ports()` only for `nanuk sync --bluetooth`: nothing connects to a watch over
+Bluetooth by itself. `bluetooth.py` holds a D-Bus client of its own, because Python's standard library has none: it
+makes the few calls that BlueZ needs, and receives the two sockets that carry the packets. BlueZ and the computer's
+settings do the pairing. The link refuses any request but a read. Around the reads, `open_link` sends the messages that
+announce a sync and end it. They are constants, because a message close to them resets the watch. The sync is ended as
+"completed" when the copy went to its end, and as "not completed" after an error or Ctrl+C. A file with a lost packet is
+read again, twice at most, and never kept with a hole.
+
+Listing hundreds of days is slow over Bluetooth. A copy that goes to its end writes `settled.json`, and the next copy over
+Bluetooth skips the days before that date which exist on the computer. It also trusts the size of the files above 4 kB
+outside day folders, such as `AUTOS`. A copy over USB always looks at everything. If the file is missing or damaged, every
+day is looked at.
 
 ## macOS
 

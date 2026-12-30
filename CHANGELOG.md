@@ -11,6 +11,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 - A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
   nothing else; the texts say so
 - A changed alarm time is confirmed on the screen of a Grit X Pro
+- `nanuk sync --bluetooth` copies from a paired recent watch on Linux, without a dependency. It announces a
+  sync, then only reads (experimental: tried with a Grit X Pro only)
 
 ## 0.1.0 (2026-12-30)
 

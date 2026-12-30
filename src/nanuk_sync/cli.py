@@ -11,7 +11,7 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, ask, backup, data, encryption, i18n, report, routes, settings, trends, wire
+from . import __version__, ask, backup, bluetooth, data, encryption, i18n, report, routes, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -32,10 +32,13 @@ def default_dir() -> Path:
     return Path(base) / "nanuk-sync"
 
 
-def choose_port(device: str | None = None) -> Port:
+def choose_port(device: str | None = None, over_bluetooth: bool = False) -> Port:
     """Find the only connected device, or the one with this serial or path."""
-    ports = [p for p in find_ports() if device in (None, p.serial, p.path)]
+    found = bluetooth.find_ports() if over_bluetooth else find_ports()
+    ports = [p for p in found if device in (None, p.serial, p.path)]
     if not ports:
+        if over_bluetooth:
+            raise DeviceError(t("error.no_bluetooth_device"))
         raise DeviceError(t("error.device_not_connected", device=device) if device else t("error.no_device"))
     if len(ports) > 1:
         choices = ", ".join(f"{p.serial} ({p.product})" for p in ports)
@@ -44,7 +47,7 @@ def choose_port(device: str | None = None) -> Port:
 
 
 def open_watch(port: Port) -> Watch:
-    return Watch(port.path, port.hid)
+    return Watch(port.path, port.hid, bluetooth=port.bluetooth)
 
 
 def copied_dir(args) -> Path:
@@ -111,12 +114,13 @@ def sync_port(
     `copied` is called with the report and the target directory once the copy
     is done, before the clock is checked. Return the report, the result of
     fix_clock (None when the clock was not checked) and the target directory.
+    Over Bluetooth, which only reads, the clock is left alone.
     """
     target = data.device_dir(directory, port.serial)
     with open_watch(port) as watch:
-        report = pull(watch, target, everything, progress)
+        report = pull(watch, target, everything, progress, quick=port.bluetooth)
         copied(report, target)
-        checked = fix_clock(watch) if clock else None
+        checked = fix_clock(watch) if clock and not port.bluetooth else None
     return report, checked, target
 
 
@@ -135,7 +139,12 @@ def cmd_sync(args) -> None:
         if report.refused:
             print(t("cli.refused", n=len(report.refused)))
 
-    _, clock, _ = sync_port(choose_port(args.device), args.dir, args.all, not args.no_clock, progress, copied)
+    port = choose_port(args.device, args.bluetooth)
+    try:
+        _, clock, _ = sync_port(port, args.dir, args.all, not args.no_clock, progress, copied)
+    finally:
+        if show:  # an error must not follow the name of a file on its line
+            print("\r\033[K", end="", file=sys.stderr)
     if clock:
         print(clock_text(*clock))
 
@@ -606,6 +615,7 @@ def parser() -> argparse.ArgumentParser:
     c = command("sync", cmd_sync)
     c.add_argument("--all", action="store_true", help=t("cli.help.all"))
     c.add_argument("--no-clock", action="store_true", help=t("cli.help.no_clock"))
+    c.add_argument("--bluetooth", action="store_true", help=t("cli.help.bluetooth"))
     c = command("auto", cmd_auto)
     group = c.add_mutually_exclusive_group()
     group.add_argument("--install", action="store_true", help=t("cli.help.auto_install"))
