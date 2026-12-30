@@ -111,11 +111,19 @@ svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nu
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 4px 32px; }
 .fields label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
 .fields span.unit { color: var(--muted); font-size: 13px; }
-input, select { font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 6px; padding: 5px 8px; max-width: 150px; }
+input, select, textarea {
+  font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 5px 8px; max-width: 150px;
+}
 #device { max-width: 220px; }
 input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }
+.ask-question { display: block; width: 100%; max-width: none; margin: 8px 0 12px; resize: vertical; }
+.ask-model { max-width: none; }
+.ask-answer, .ask-facts { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-facts { font: inherit; }
+.ask-received { margin-top: 16px; }
 
 /* The report on paper: light, without the controls, on one or two A4 pages.
    The variables are overridden with their light values, so that the chart fills

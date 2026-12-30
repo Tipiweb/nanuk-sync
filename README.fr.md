@@ -12,6 +12,8 @@ inuktitut.
 - résumer une semaine ou un mois calendaire à côté du précédent, dans le terminal ou sur une page imprimable
 - recevoir des conseils sur le sommeil, la récupération et l'activité, avec
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
+- voir ce qui est inhabituel pour vous, d'après votre propre passé
+- poser des questions sur vos données à une IA qui tourne [sur votre ordinateur](docs/ask.md) (en option, avec Ollama)
 - tout garder dans un seul fichier de sauvegarde vérifié
 - exporter les séances en GPX ou TCX, et les journées en CSV
 - importer un fichier GPX comme itinéraire sur les montres qui le permettent (expérimental)
@@ -57,6 +59,7 @@ nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
+nanuk ask "Est-ce que je dors assez ?"   # interroge une IA locale (--facts montre ce qu'elle reçoit)
 nanuk records
 nanuk report                    # résume la semaine à côté de la précédente (--month pour le mois)
 nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
@@ -135,6 +138,14 @@ déchiffrement ; après le chiffrement, seules la présence et la taille du fich
 contrôle complet. Avec un seul destinataire, Nanuk avertit sans bloquer : perdre cette clé, c'est perdre la sauvegarde.
 Ajoutez un second destinataire et gardez les deux clés séparément. Les clés matérielles n'ont pas encore été essayées
 avec une vraie clé.
+
+### Questions à une IA locale
+
+`nanuk ask` et l'onglet *Questions* envoient votre question et un résumé de vos données à [Ollama](https://ollama.com), sur
+votre ordinateur seulement. Les modèles qui tournent ailleurs sont refusés. Le résumé ne contient ni lieu, ni nom de
+séance, ni numéro de série : `nanuk ask --facts` l'affiche. Installez Ollama et un modèle vous-même ; Nanuk n'en
+télécharge jamais. Un petit modèle se trompe parfois avec assurance : Nanuk signale les nombres qui ne viennent pas de
+vos données, mais vérifiez les réponses. Ce n'est pas un avis médical.
 
 ### Vie privée
 

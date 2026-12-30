@@ -11,7 +11,7 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, backup, data, encryption, i18n, report, routes, settings, trends, wire
+from . import __version__, ask, backup, data, encryption, i18n, report, routes, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -220,8 +220,39 @@ def cmd_advice(args) -> None:
         print(f"{'!' if a.level == 'watch' else '-'} {a.text}")
         if a.source:
             print(f"  {a.source}")
-    if not found:
+    unusual = trends.unusual_view(days)
+    messages = [item["text"] for item in unusual["items"]]
+    if unusual["none"]:
+        messages.append(unusual["none"])
+    messages += [entry["text"] for entry in unusual["few"]]
+    if messages:
+        print(unusual["title"])
+        for text in messages:
+            print(f"- {text}")
+        print(f"  {unusual['note']}")
+    if not found and not messages:
         print(t("cli.no_advice"))
+
+
+def cmd_ask(args) -> None:
+    if args.models:
+        found = ask.models()
+        if not found:
+            raise ask.AskError(t("error.ask_no_model"))
+        for model in found:
+            print(t("cli.ask.model_line", name=model["name"], size=f"{model['size'] / 1e9:.1f}"))
+        return
+    root = copied_dir(args)
+    if args.facts:
+        print(ask.facts(root))
+        return
+    print(t("cli.ask.thinking"), file=sys.stderr, flush=True)
+    result = ask.answer(root, " ".join(args.question), args.model)
+    print(result["text"])
+    print(t("cli.ask.model_used", model=result["model"]))
+    print(t("cli.ask.warning"))
+    if result["numbers"]:
+        print(t("cli.ask.numbers", numbers=", ".join(result["numbers"])))
 
 
 def cmd_records(args) -> None:
@@ -591,6 +622,12 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("day", nargs="?", metavar=t("cli.date"), help=t("cli.help.start_day"))
     c.add_argument("--clear", action="store_true", help=t("cli.help.start_clear"))
     command("advice", cmd_advice)
+    c = command("ask", cmd_ask)
+    c.add_argument("question", nargs="*", metavar=t("cli.ask.question"), help=t("cli.help.ask_question"))
+    c.add_argument("--model", help=t("cli.help.ask_model"))
+    group = c.add_mutually_exclusive_group()
+    group.add_argument("--facts", action="store_true", help=t("cli.help.ask_facts"))
+    group.add_argument("--models", action="store_true", help=t("cli.help.ask_models"))
     command("records", cmd_records)
     c = command("report", cmd_report)
     c.add_argument("--month", action="store_true", help=t("cli.help.report_month"))

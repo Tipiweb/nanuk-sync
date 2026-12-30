@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
-from statistics import fmean, stdev
+from statistics import fmean, quantiles, stdev
 
 from . import data
 from .data import Day
@@ -83,6 +83,33 @@ METRICS: dict[str, tuple[Callable[[Day], float], Callable[[Day], bool]]] = {
     "active": (active, lambda d: d.moderate_minutes is not None and worn(d)),
 }
 
+# Like report.py, bedtime has its own mapping: averages() keeps its existing keys.
+UNUSUAL_METRICS = {
+    "sleep": METRICS["sleep"],
+    "bedtime": (bedtime, lambda d: d.sleep_start is not None),
+    "night_hr": METRICS["night_hr"],
+    "night_hrv": METRICS["night_hrv"],
+    "steps": METRICS["steps"],
+}
+UNUSUAL_LABELS = {
+    "sleep": "web.sleep",
+    "bedtime": "web.report.bedtime",
+    "night_hr": "web.night_hr",
+    "night_hrv": "web.hrv",
+    "steps": "web.steps",
+}
+UNUSUAL_PAST_VALUES = 60
+UNUSUAL_PAST_DAYS = 365
+MIN_UNUSUAL_PAST = 14
+# These smallest gaps are our choice, not limits published by Polar or a study.
+UNUSUAL_GAPS = {
+    "sleep": 60,
+    "bedtime": 60,
+    "night_hr": 5,
+    "night_hrv": math.log(1.2),
+    "steps": 3000,
+}
+
 
 def _between(days: list[Day], end: date, first: int, last: int) -> list[Day]:
     """The days from first to last days before end, both included."""
@@ -109,6 +136,69 @@ def averages(days: list[Day]) -> dict[str, dict]:
     return out
 
 
+def unusual(days: list[Day]) -> dict:
+    """Recent values outside their own past, without saying whether that is good or bad."""
+    ordered = sorted(days, key=lambda d: d.date)
+    known = {}
+    for name, (value, counts) in UNUSUAL_METRICS.items():
+        entries = []
+        for day in ordered:
+            if not counts(day):
+                continue
+            raw = value(day)
+            # A logarithm cannot represent zero or a negative value. Real copies already omit them.
+            if name == "night_hrv" and raw <= 0:
+                continue
+            entries.append((date.fromisoformat(day.date), raw))
+        known[name] = entries
+
+    end = max((entries[-1][0] for entries in known.values() if entries), default=None)
+    if end is None:
+        return {"end": None, "items": [], "judged": [], "few": []}
+
+    items = []
+    judged = []
+    few = []
+    for name, entries in known.items():
+        recent = [entry for entry in entries if 0 <= (end - entry[0]).days < RECENT]
+        if not recent:
+            continue
+        available = []
+        enough = False
+        for day, raw in recent:
+            eligible = [entry for entry in entries if 0 < (day - entry[0]).days <= UNUSUAL_PAST_DAYS]
+            past = eligible[-UNUSUAL_PAST_VALUES:]
+            available.append(len(past))
+            if len(past) < MIN_UNUSUAL_PAST:
+                continue
+            enough = True
+            scale = math.log if name == "night_hrv" else float
+            current = scale(raw)
+            q1, middle, q3 = quantiles([scale(value) for _, value in past], n=4, method="inclusive")
+            spread = q3 - q1
+            outside = current < q1 - 1.5 * spread or current > q3 + 1.5 * spread
+            if not outside or abs(current - middle) < UNUSUAL_GAPS[name]:
+                continue
+            items.append(
+                {
+                    "metric": name,
+                    "date": day.isoformat(),
+                    "value": raw,
+                    "usual": math.exp(middle) if name == "night_hrv" else middle,
+                    "high": current > middle,
+                    "count": len(past),
+                    "since": past[0][0].isoformat(),
+                }
+            )
+        if enough:
+            judged.append(name)
+        else:
+            few.append({"metric": name, "count": max(available), "wanted": MIN_UNUSUAL_PAST})
+
+    items.sort(key=lambda item: item["date"], reverse=True)
+    return {"end": end.isoformat(), "items": items, "judged": judged, "few": few}
+
+
 @dataclass
 class Advice:
     topic: str
@@ -120,6 +210,66 @@ class Advice:
 def _hours(minutes: float) -> str:
     whole = round(minutes)
     return f"{whole // 60} h {whole % 60:02d}"
+
+
+def _unusual_value(name: str, value: float) -> str:
+    if name == "sleep":
+        return _hours(value)
+    if name == "bedtime":
+        whole = round(value) % 1440
+        return f"{whole // 60:02d}:{whole % 60:02d}"
+    if name == "night_hr":
+        return f"{round(value)} bpm"
+    if name == "night_hrv":
+        return f"{round(value)} ms"
+    return number(round(value))
+
+
+def _unusual_item_text(item: dict) -> str:
+    name = item["metric"]
+    label = t(UNUSUAL_LABELS[name]).split(" (")[0]
+    if name == "bedtime":
+        direction = t("web.unusual.later" if item["high"] else "web.unusual.earlier")
+    else:
+        direction = t("web.unusual.higher" if item["high"] else "web.unusual.lower")
+    return t(
+        "web.unusual.item",
+        metric=label,
+        date=item["date"],
+        value=_unusual_value(name, item["value"]),
+        direction=direction,
+        usual=_unusual_value(name, item["usual"]),
+        count=item["count"],
+        since=item["since"],
+    )
+
+
+def unusual_view(days: list[Day]) -> dict:
+    """The unusual values with the sentences shared by the command line and the web app."""
+    found = unusual(days)
+    items = [{**item, "text": _unusual_item_text(item)} for item in found["items"]]
+    few = [
+        {
+            **entry,
+            "text": t(
+                "web.unusual.few",
+                metric=t(UNUSUAL_LABELS[entry["metric"]]).split(" (")[0],
+                n=entry["count"],
+                count=entry["count"],
+                wanted=entry["wanted"],
+            ),
+        }
+        for entry in found["few"]
+    ]
+    none = t("web.unusual.none", end=found["end"]) if found["judged"] and not items else None
+    return {
+        **found,
+        "items": items,
+        "few": few,
+        "none": none,
+        "title": t("web.unusual.title"),
+        "note": t("web.unusual.note"),
+    }
 
 
 def age(root: Path, on: date) -> int | None:
@@ -305,5 +455,6 @@ def overview(root: Path, lang: str) -> dict:
         "stale": stale(days, date.today()),
         "averages": averages(days),
         "advice": [asdict(a) for a in advice(root, days)],
+        "unusual": unusual_view(days),
         "records": records(root, days, lang),
     }

@@ -422,6 +422,19 @@ async function showOverview(view) {
     }
     add(card, "p", { className: "muted small", textContent: t("web.advice_note") });
   }
+  const unusual = found.unusual;
+  const messages = [
+    ...unusual.items.map(item => item.text),
+    ...(unusual.none ? [unusual.none] : []),
+    ...unusual.few.map(entry => entry.text),
+  ];
+  if (messages.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: unusual.title });
+    const list = add(card, "ul", { className: "advice" });
+    for (const text of messages) add(add(list, "li"), "p", { textContent: text });
+    add(card, "p", { className: "muted small", textContent: unusual.note });
+  }
   const { sports, days } = found.records;
   if (!Object.keys(sports).length && !Object.keys(days).length) return;
   const card = add(view, "section", { className: "card" });
@@ -751,6 +764,75 @@ async function showReport(view) {
     add(view, "p", { className: "muted", textContent: t("web.report.no_data") });
 }
 
+async function showAsk(view) {
+  if (!serial) return empty(view, "web.empty");
+  const mine = request;
+  let found;
+  try { found = await api("/api/ask/models"); } catch (e) { return say(e.message, true); }
+  if (mine !== request) return;
+  const card = add(view, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.ask") });
+  add(card, "p", { className: "muted", textContent: t("web.ask.local_note") });
+  if (found.error) {
+    add(card, "p", { className: "notice", textContent: found.error });
+    return;
+  }
+
+  add(card, "label", { textContent: t("web.ask.question_label") });
+  const question = add(card, "textarea", {
+    className: "ask-question", rows: 3, maxLength: 2000,
+    placeholder: t("web.ask.question_placeholder"), "aria-label": t("web.ask.question_label"),
+  });
+  let model = found.models.reduce((a, b) => a.size >= b.size ? a : b).name;
+  let modelList = null;
+  if (found.models.length > 1) {
+    const row = add(card, "div", { className: "row filter" });
+    const label = add(row, "label", {}, t("web.ask.model") + " ");
+    modelList = add(label, "select", { className: "ask-model" });
+    found.models.forEach(item => add(modelList, "option", { value: item.name, textContent: item.name }));
+    modelList.value = model;
+    modelList.onchange = () => { model = modelList.value; };
+  }
+  const examples = add(card, "div", { className: "row actions" });
+  for (const key of ["web.ask.example_sleep", "web.ask.example_activity", "web.ask.example_sessions"]) {
+    add(examples, "button", { textContent: t(key), onclick: () => { question.value = t(key); question.focus(); } });
+  }
+  const row = add(card, "div", { className: "row actions" });
+  const button = add(row, "button", { className: "primary", textContent: t("web.ask.send") });
+  const answer = add(card, "div");
+
+  button.onclick = async () => {
+    const mine = request, askedSerial = serial, askedTab = current;
+    const path = `/api/${encodeURIComponent(askedSerial)}/ask`;
+    button.disabled = true;
+    button.textContent = t("web.ask.thinking");
+    answer.replaceChildren();
+    try {
+      const result = await api(path, { question: question.value, model: modelList ? modelList.value : model });
+      if (mine !== request || serial !== askedSerial || current !== askedTab) return;
+      add(answer, "h3", { textContent: t("web.ask.answer") });
+      add(answer, "p", { className: "ask-answer", textContent: result.text });
+      add(answer, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
+      add(answer, "p", { className: "muted small", textContent: t("web.ask.warning") });
+      if (result.numbers.length) {
+        add(answer, "p", {
+          className: "muted small", textContent: t("web.ask.numbers", { numbers: result.numbers.join(", ") }),
+        });
+      }
+      const details = add(answer, "details", { className: "ask-received" });
+      add(details, "summary", { textContent: t("web.ask.received") });
+      add(details, "pre", { className: "ask-facts", textContent: result.facts });
+    } catch (e) {
+      if (mine === request && serial === askedSerial && current === askedTab) say(e.message, true);
+    } finally {
+      if (mine === request && serial === askedSerial && current === askedTab) {
+        button.disabled = false;
+        button.textContent = t("web.ask.send");
+      }
+    }
+  };
+}
+
 function showBackup(view) {
   const card = add(view, "section", { className: "card" });
   add(card, "h3", { textContent: t("web.backups") });
@@ -882,7 +964,10 @@ async function open(show) {
   $("view").replaceChildren();
   try { await show(); } catch (e) { say(e.message, true); }
 }
-const TABS = { overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions, report: showReport, settings: showSettings };
+const TABS = {
+  overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions,
+  report: showReport, ask: showAsk, settings: showSettings,
+};
 function mark(tab) {
   current = tab;
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);

@@ -9,6 +9,7 @@
 | `auto.py` | `nanuk auto`: copies by itself when a watch is plugged in, and starts at login |
 | `data.py` | turns the copied files into sessions, points, days and nights |
 | `trends.py` | averages, records and [advice](advice.md) |
+| `ask.py` | an allowlisted data summary and questions to Ollama on this computer only; [limits](ask.md) |
 | `report.py` | a summary of a calendar week or month, next to the previous one |
 | `backup.py` | one verified file with everything, and its return |
 | `encryption.py` | runs `age` for optional encrypted backups, verification and import |
@@ -39,6 +40,10 @@
   minutes.
 - **Local only.** The web server listens on the loopback address, checks the `Host` header, needs a random token and
   sends a strict content security policy.
+- **AI questions stay on this computer.** `ask.py` sends an allowlisted summary and the question only to Ollama at
+  `127.0.0.1:11434`, never through a proxy or redirect. Cloud, removed and unknown models are refused, with the local
+  list checked again before the chat request. Nanuk Sync keeps no question or answer, and the web app holds no device
+  lock while the model thinks.
 
 ## Where data is kept
 

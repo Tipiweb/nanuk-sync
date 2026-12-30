@@ -10,6 +10,8 @@ bear in Inuktitut.
 - follow your sleep, night heart rate and its variability, activity, heart rate zones and records over weeks or months
 - sum up a calendar week or month next to the previous one, in the terminal or on a printable page
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
+- see what is unusual for you, compared with your own past
+- ask questions about your data to an AI that runs [on your computer](docs/ask.md) (optional, with Ollama)
 - keep everything in one verified backup file
 - export sessions to GPX or TCX, and days to CSV
 - import a GPX file as a route on the watches that support it (experimental)
@@ -55,6 +57,7 @@ nanuk sessions                  # list sessions
 nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
 nanuk advice                    # compare the last days with recommendations and your past
+nanuk ask "Do I sleep enough?"   # ask a local AI model (--facts shows what it gets)
 nanuk records
 nanuk report                    # sum up the week next to the previous one (--month for the month)
 nanuk backup                    # save all the copied data in one file
@@ -132,6 +135,14 @@ encryption, in a private temporary folder that is then removed, as when a backup
 With one recipient, Nanuk warns without blocking: losing that key loses the backup. Add a second recipient and keep the
 keys separately. Most encryption tests use a fake `age`; one real-`age` round trip runs when age is installed.
 Hardware-key plugins have not been tested on a real key.
+
+### Questions to a local AI
+
+`nanuk ask` and the *Questions* tab send your question and a summary of your data to [Ollama](https://ollama.com), on your
+computer only. Models that run elsewhere are refused. The summary holds no place, session name or serial number: `nanuk ask
+--facts` prints it. Install Ollama and a model yourself; Nanuk never downloads one. A small model is sometimes wrong with
+confidence: Nanuk points out the figures that do not come from your data, but check the answers. This is not medical
+advice.
 
 ### Privacy
 

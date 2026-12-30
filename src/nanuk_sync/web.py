@@ -19,7 +19,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, backup, cli, data, encryption, i18n, report, settings, trends, wire
+from . import __version__, ask, backup, cli, data, encryption, i18n, report, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -106,6 +106,24 @@ class App:
 
     def overview(self, serial: str) -> dict:
         return trends.overview(data.device_dir(self.root, serial), i18n.language())
+
+    def ask_models(self) -> dict:
+        try:
+            found = ask.models()
+        except ask.AskError as error:
+            return {"models": [], "error": str(error)}
+        return {"models": found, "error": t("error.ask_no_model") if not found else None}
+
+    def ask_question(self, serial: str, change: dict) -> dict:
+        if (
+            not isinstance(change, dict)
+            or set(change) != {"question", "model"}
+            or not isinstance(change["question"], str)
+            or (change["model"] is not None and not isinstance(change["model"], str))
+        ):
+            raise ValueError(t("error.request"))
+        # Deliberately no app.lock: a local model must not block watch conversations.
+        return ask.answer(data.device_dir(self.root, serial), change["question"], change["model"])
 
     def report(self, serial: str, query: dict) -> dict:
         root = data.device_dir(self.root, serial)
@@ -278,6 +296,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             name, content_type = STATIC[url.path]
             self._send(200, files(__package__).joinpath("static", name).read_bytes(), content_type)
+        elif url.path == "/api/ask/models":
+            self._json(self.app.ask_models())
         elif url.path == "/api/app":
             self._json({"version": __version__, "languages": i18n.languages()})
         elif url.path == "/api/texts":
@@ -336,7 +356,9 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, t("error.request"))
             return
         path = unquote(url.path)
-        if m := re.fullmatch(r"/api/([^/]+)/sync", path):
+        if m := re.fullmatch(r"/api/([^/]+)/ask", path):
+            self._run(self.app.ask_question, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
             self._run(self.app.sync, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.change, m[1], body)

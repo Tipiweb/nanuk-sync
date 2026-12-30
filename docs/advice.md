@@ -37,6 +37,39 @@ When there is not enough data, the app says so instead of guessing.
 
 These studies describe groups. Most show that two things go together, not that one causes the other.
 
+## Unusual compared with your own past
+
+`nanuk advice` and the web overview also flag individual values of five measurements: sleep, bedtime, night heart rate,
+heart rate variability and steps. Active minutes are not included. The 7-day window ends on the last day with any counted
+measurement. For each counted day in that window, its past is the last 60 counted values strictly before that day, no more
+than 365 days old, with at least 14 values. This deliberately counts values rather than asking for 14 values in the last
+60 calendar days, because the watch may be worn in periods. Every flagged value shows the first date of its past.
+
+The past quartiles use `statistics.quantiles(..., n=4, method="inclusive")`. A value must be strictly outside
+`[q1 - 1.5*IQR, q3 + 1.5*IQR]` and differ from the median by at least the smallest gap below. Each recent day has its own
+past, and quartiles limit the influence of an earlier unusual value.
+
+| Measurement | Smallest gap that matters |
+|---|---|
+| Sleep | 60 minutes |
+| Bedtime | 60 minutes |
+| Night heart rate | 5 bpm |
+| Steps | 3,000 |
+| Heart rate variability | 20 %, compared as `math.log(1.2)` on the logarithm |
+
+These gaps are our choice, not limits published by Polar or established by a study. Heart rate variability is compared on
+the logarithm and shown again in ms; zero and missing values are left out. Bedtime uses the existing minutes-from-midnight
+representation, so times on either side of midnight compare correctly, and is shown as a clock time.
+
+An unusual value is neither good nor bad, and this is not a medical opinion. No cause is inferred. There are five
+measurements over seven days, so with 1.5 IQR some values stand out by chance alone. An old past may no longer fit the
+person now, and the measurement limits described above still apply.
+
+This differs from the **recovery advice**: that compares 7-day averages with the preceding 60 calendar days, needs at
+least 3 recent and 14 earlier nights, and offers recovery suggestions. This comparison judges each recent day against its
+own last 60 counted values over up to 365 days, and only reports the direction, the median, the number of values and their
+first date.
+
 ## Left out on purpose
 
 - **Advice on sleep stages.** From the wrist, stages are

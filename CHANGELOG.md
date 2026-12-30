@@ -4,6 +4,10 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- Questions about your data to an AI model that runs on your computer with Ollama: `nanuk ask` and the *Questions* tab.
+  Nothing leaves the computer, and models that run elsewhere are refused
+- What is unusual for you: sleep, bedtime, night heart rate, variability and steps compared with your own past, in
+  `nanuk advice` and in the web app
 - A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
   nothing else; the texts say so
 - A changed alarm time is confirmed on the screen of a Grit X Pro
