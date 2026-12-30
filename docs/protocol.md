@@ -95,10 +95,10 @@ instead of 1. `TST.BPB`: 2 message {1 text name}, then 6 message {1 uint 3, 2 op
 {1 uint sport id}, 4 empty bytes, 5 message {1 uint32 route id}}, in this order.
 
 A route may also have an `INSTRU.BPB` with turn by turn instructions; it is not written here.
-Creating a route and a favourite was accepted by the watch, but it is not confirmed yet that the
-watch shows a new route, and the REMOVE command has not been tried on a watch. After that test the watch
-answered 202 (busy) to every folder listing, while the clock, the battery and `/DEVICE.BPB` still answered.
-Whether the new favourite is the cause is not known.
+A route and a favourite created this way show on the screen of a Grit X Pro (one test). They were not there when we first
+looked, only later the same day; what made them appear is not known. The REMOVE command has not been tried on a watch.
+After that test the watch answered 202 (busy) to every folder listing, while the clock, the battery and `/DEVICE.BPB`
+still answered. It answered again hours later, then was busy once more just before it was unplugged. The cause is not known.
 
 `.GZB` files are the same messages compressed with gzip.
 

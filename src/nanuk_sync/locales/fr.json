@@ -221,7 +221,7 @@
   "cli.routes_empty": "aucun itinéraire sur cette montre",
   "cli.route_added": "itinéraire importé sous le numéro {n}",
   "cli.route_removed": "itinéraire numéro {n} retiré",
-  "cli.route_warning": "Expérimental : après un premier essai, une Grit X Pro ne répondait plus à certaines demandes. La cause n'est pas connue. Il se peut aussi que l'itinéraire n'apparaisse pas sur la montre.",
+  "cli.route_warning": "Expérimental : essayé une fois, sur une seule Grit X Pro. L'itinéraire peut mettre des heures à apparaître sur la montre, et celle-ci peut se dire occupée pendant ce temps. La cause n'est pas connue.",
   "cli.confirm_remove": "Retirer cet itinéraire de la montre ? [o/N] ",
   "cli.start_set": "date de début réglée au {day} dans {directory} : les jours précédents ne sont ni copiés ni affichés. Rien n'est supprimé, ni sur la montre ni sur l'ordinateur.",
   "cli.start_shown": "date de début : {day} dans {directory} (les jours précédents ne sont ni copiés ni affichés ; rien n'est supprimé)",

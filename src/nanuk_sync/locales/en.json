@@ -221,7 +221,7 @@
   "cli.routes_empty": "no route on this watch",
   "cli.route_added": "route imported as number {n}",
   "cli.route_removed": "route number {n} removed",
-  "cli.route_warning": "Experimental: after a first test, a Grit X Pro stopped answering some requests. The cause is not known. The route may also not appear on the watch.",
+  "cli.route_warning": "Experimental: tried once, on one Grit X Pro. The route can take hours to appear on the watch, which may say that it is busy in the meantime. The cause is not known.",
   "cli.confirm_remove": "Remove this route from the watch? [y/N] ",
   "cli.start_set": "start date set to {day} in {directory}: earlier days are neither copied nor shown. Nothing is deleted, on the watch or on the computer.",
   "cli.start_shown": "start date: {day} in {directory} (earlier days are neither copied nor shown; nothing is deleted)",

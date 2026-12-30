@@ -104,8 +104,8 @@ track as a route and asks before writing; `nanuk routes` lists them, `nanuk expo
 FILE.gpx` writes one back to a file, and `nanuk remove-route NUMBER` removes one after asking.
 Tracks longer than 500 points are simplified, but the length is still the one computed on the
 original track.
-**Experimental**: the watch accepts the files, but that it shows the new route is not confirmed
-yet, and after our first test a Grit X Pro stopped answering some requests, for a reason we do not know.
+**Experimental**: tried once, on one Grit X Pro. The new route does show on the watch, but it was not there when we first
+looked, only later the same day. In between, the watch refused some requests as busy, for a reason we do not know.
 
 ### Backups
 

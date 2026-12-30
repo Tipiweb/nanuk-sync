@@ -105,9 +105,9 @@ Sur les montres qui le permettent (connu : Grit X Pro), `nanuk import-route FICH
 trace GPX comme itinéraire et demande avant d'écrire ; `nanuk routes` les liste, `nanuk export-route
 NUMÉRO -o FICHIER.gpx` en réécrit un dans un fichier, et `nanuk remove-route NUMÉRO` en retire un
 après avoir demandé. Les traces de plus de 500 points sont simplifiées, et la longueur reste celle
-de la trace d'origine. **Expérimental** : la montre accepte les fichiers, mais ce n'est pas encore
-confirmé qu'elle affiche le nouvel itinéraire. Après notre premier essai, une Grit X Pro ne répondait plus à certaines
-demandes, sans que nous sachions pourquoi.
+de la trace d'origine. **Expérimental** : essayé une fois, sur une seule Grit X Pro. La montre affiche bien le
+nouvel itinéraire, mais il n'y était pas quand nous avons regardé d'abord, seulement plus tard le même jour. Entre les
+deux, elle a refusé certaines demandes en se disant occupée, sans que nous sachions pourquoi.
 
 ### Sauvegardes
 
