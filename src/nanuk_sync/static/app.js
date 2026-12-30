@@ -13,10 +13,9 @@ function t(key, values = {}) {
   return text.replace(/\{(\w+)\}/g, (_, name) => values[name]);
 }
 
-const DAYS_SHOWN = 28;
-
 const $ = id => document.getElementById(id);
 const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString(lang, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const bare = name => name.replace(/ \(.*/, ""); // without its unit
 const pad = n => String(n).padStart(2, "0");
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600); return (h ? h + ":" + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + pad(s % 60); };
 const hours = m => m == null ? "–" : `${Math.floor(m / 60)} h ${pad(m % 60)}`;
@@ -24,6 +23,7 @@ const hours = m => m == null ? "–" : `${Math.floor(m / 60)} h ${pad(m % 60)}`;
 const wall = iso => new Date(iso.slice(0, 19) + "Z");
 const day = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", timeZone: "UTC" });
 const fullDay = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const hhmm = m => `${pad(Math.floor((m + 1440) % 1440 / 60))}:${pad(Math.round(m + 1440) % 60)}`;
 const time = iso => wall(iso).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 function gap(s) {
   s = Math.abs(s);
@@ -58,6 +58,7 @@ function say(text, bad = false) {
   m.hidden = !text;
   m.textContent = text ?? "";
   m.classList.toggle("bad", bad);
+  if (text) m.scrollIntoView({ block: "nearest" });
 }
 
 // -- tooltip ---------------------------------------------------------------
@@ -85,11 +86,11 @@ function ticks(low, high, count = 4) {
   for (let v = Math.floor(low / step) * step; v < high + step * .999; v += step) out.push(+v.toFixed(6));
   return out;
 }
-function frame(parent, label, W, height, marks, y, left) {
+function frame(parent, label, W, height, marks, y, left, format = v => number(v, v % 1 ? 1 : 0)) {
   const root = svg(parent, "svg", { viewBox: `0 0 ${W} ${height}`, role: "img", "aria-label": label });
   marks.forEach((v, i) => {
     svg(root, "line", { x1: left, x2: W, y1: y(v), y2: y(v), class: i ? "gridline" : "baseline" });
-    svg(root, "text", { x: left - 8, y: y(v) + 4, "text-anchor": "end" }, number(v, v % 1 ? 1 : 0));
+    svg(root, "text", { x: left - 8, y: y(v) + 4, "text-anchor": "end" }, format(v));
   });
   return root;
 }
@@ -150,42 +151,201 @@ function trackMap(parent, lat, lon, cursor) {
   return true;
 }
 
-function bars(parent, title, items, series, digits) {
+// The period shown is made of days, weeks or months: always about as many marks.
+const RANGES = { days: 28, weeks: 26, months: 24 };
+let range = "days";
+const utc = date => new Date(date + "T00:00Z");
+const iso = (d, from = 0, to = 10) => d.toISOString().slice(from, to);
+function begin(d) {
+  if (range === "weeks") d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  if (range === "months") d.setUTCDate(1);
+  return d;
+}
+/** Group items by day, week or month, up to the last one. Slots without data stay, so that gaps show. */
+function slots(items) {
+  const found = new Map(), at = begin(utc(items.at(-1).date));
+  for (let n = 0; n < RANGES[range]; n++) {
+    found.set(iso(at), []);
+    at.setUTCDate(at.getUTCDate() - 1);
+    begin(at);
+  }
+  for (const item of items) found.get(iso(begin(utc(item.date))))?.push(item);
+  return [...found].reverse().map(([date, inside]) => ({ date, items: inside }));
+}
+const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+const meanOf = (slot, value) => mean(slot.items.map(value).filter(v => v != null));
+const slotLabel = s => range === "months" ? utc(s.date).toLocaleDateString(lang, { month: "short", timeZone: "UTC" }) : day(s.date);
+function slotTitle(s) {
+  if (range === "days") return fullDay(s.date);
+  const name = range === "weeks" ? t("web.week_of", { date: fullDay(s.date) })
+    : utc(s.date).toLocaleDateString(lang, { month: "long", year: "numeric", timeZone: "UTC" });
+  return name;
+}
+const perDay = title => range === "days" ? title : `${title} · ${t("web.daily_mean")}`;
+
+function rangePicker(view, redraw) {
+  const row = add(view, "div", { className: "row filter" });
+  const list = add(add(row, "label", {}, t("web.period") + " "), "select");
+  Object.keys(RANGES).forEach(value => add(list, "option", { value, textContent: t(`web.range.${value}`) }));
+  list.value = range;
+  const box = add(view, "div");
+  const draw = () => { hideTip(); box.replaceChildren(); redraw(box); };
+  list.onchange = () => { range = list.value; draw(); };
+  draw();
+}
+
+function legend(card, entries) {
+  const box = add(card, "div", { className: "legend" });
+  for (const { name, fill, shape = "rect" } of entries) {
+    const item = add(box, "span"), icon = svg(item, "svg", { viewBox: "0 0 10 10", "aria-hidden": "true" });
+    if (shape === "rect") svg(icon, "rect", { width: 10, height: 10, rx: 2, class: fill });
+    if (shape === "dot") svg(icon, "circle", { cx: 5, cy: 5, r: 4, class: fill });
+    if (shape === "line") svg(icon, "path", { d: "M0 5H10", class: fill });
+    item.append(name);
+  }
+}
+
+/** The frame, dates and tooltips shared by every chart over time. */
+function slotChart(parent, title, list, { marks, y, H = 220, format, entries, rows, draw, pick }) {
   const card = add(parent, "section", { className: "card" });
   add(card, "h3", { textContent: title });
-  if (series.length > 1) {
-    const legend = add(card, "div", { className: "legend" });
-    series.forEach(s => {
-      const item = add(legend, "span");
-      svg(svg(item, "svg", { viewBox: "0 0 10 10", "aria-hidden": "true" }), "rect", { width: 10, height: 10, rx: 2, class: s.fill });
-      item.append(s.name);
-    });
-  }
-  const total = d => series.reduce((sum, s) => sum + (s.value(d) ?? 0), 0);
-  const W = innerWidthOf(card), H = 220, left = 48, marks = ticks(0, Math.max(1, ...items.map(total))), y = v => H - 24 - v / marks.at(-1) * (H - 34);
-  const root = frame(card, title, W, H, marks, y, left);
-  const slot = (W - left) / items.length, width = Math.min(24, slot - 4);
-  items.forEach((d, i) => {
-    const x = left + slot * i + (slot - width) / 2;
-    const present = series.filter(s => s.value(d) > 0);
-    const hit = svg(root, "rect", { x: left + slot * i, y: 8, width: slot, height: H - 32, class: "hit", tabindex: 0 });
-    let base = 0;
-    present.forEach((s, n) => {
-      const top = y(base + s.value(d)), bottom = y(base) - (n ? 2 : 0), r = n === present.length - 1 ? Math.min(4, width / 2, bottom - top) : 0;
-      if (bottom > top) svg(root, "path", {
-        class: s.fill, "pointer-events": "none",
-        d: `M${x} ${bottom}V${top + r}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}V${bottom}z`,
+  if (entries) legend(card, entries);
+  const W = innerWidthOf(card), left = 48, root = frame(card, title, W, H, marks, y, left, format);
+  const slot = (W - left) / list.length, every = Math.ceil(list.length / (W / 90));
+  list.forEach((s, i) => {
+    const x = left + slot * i;
+    if (s.items.length) {
+      const hit = svg(root, "rect", { x, y: 8, width: slot, height: H - 32, class: "hit", tabindex: 0 });
+      const count = range === "days" ? [] : [[t("web.mean_of", { n: s.items.length }), ""]];
+      const lines = () => [...rows(s), ...(s.sum ? [] : count)];
+      const show = (cx, cy) => tip(cx, cy, slotTitle(s), lines());
+      hit.setAttribute("aria-label", `${slotTitle(s)}: ` + lines().map(r => r.join(" ").trim()).join(", "));
+      hit.addEventListener("pointermove", e => show(e.clientX, e.clientY));
+      hit.addEventListener("focus", () => { const b = hit.getBoundingClientRect(); show(b.left, b.top + 40); });
+      hit.addEventListener("pointerleave", hideTip);
+      hit.addEventListener("blur", hideTip);
+      if (pick && range === "days") {
+        hit.classList.add("pick");
+        hit.addEventListener("click", () => pick(s.date));
+        hit.addEventListener("keydown", e => { if (e.key === "Enter") pick(s.date); });
+      }
+    }
+    if ((list.length - 1 - i) % every === 0) svg(root, "text", { x: x + slot / 2, y: H - 6, "text-anchor": "middle" }, slotLabel(s));
+  });
+  draw(root, (i, width) => left + slot * i + (slot - width) / 2, slot);
+}
+
+/** One bar, or stacked bars, for each day, week or month. A series has a name, a fill, a value(slot) and a show(slot). */
+function bars(parent, title, list, series, H = 220) {
+  const total = s => series.reduce((sum, x) => sum + (x.value(s) ?? 0), 0);
+  const marks = ticks(0, Math.max(1, ...list.map(total))), y = v => H - 24 - v / marks.at(-1) * (H - 34);
+  slotChart(parent, title, list, {
+    marks, y, H, entries: series.length > 1 ? series : null,
+    rows: s => series.map(x => [x.show(s), series.length > 1 ? x.name : title]),
+    draw(root, at, slot) {
+      const width = Math.min(24, slot - 4);
+      list.forEach((s, i) => {
+        const x = at(i, width), present = series.filter(c => c.value(s) > 0);
+        let base = 0;
+        present.forEach((c, n) => {
+          const top = y(base + c.value(s)), bottom = y(base) - (n ? 2 : 0), r = n === present.length - 1 ? Math.max(0, Math.min(4, width / 2, bottom - top)) : 0;
+          if (bottom > top) svg(root, "path", {
+            class: c.fill, "pointer-events": "none",
+            d: `M${x} ${bottom}V${top + r}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}V${bottom}z`,
+          });
+          base += c.value(s);
+        });
       });
-      base += s.value(d);
-    });
-    if (i % Math.ceil(items.length / (W / 90)) === 0) svg(root, "text", { x: x + width / 2, y: H - 6, "text-anchor": "middle" }, day(d.date));
-    const rows = series.map(s => [s.show(d), series.length > 1 ? s.name : title]);
-    const show = (cx, cy) => tip(cx, cy, fullDay(d.date), rows);
-    hit.setAttribute("aria-label", `${fullDay(d.date)}: ` + rows.map(r => r.join(" ")).join(", "));
-    hit.addEventListener("pointermove", e => show(e.clientX, e.clientY));
-    hit.addEventListener("focus", () => { const b = hit.getBoundingClientRect(); show(b.left, b.top + 40); });
-    hit.addEventListener("pointerleave", hideTip);
-    hit.addEventListener("blur", hideTip);
+    },
+  });
+}
+
+/** Values that vary around a level: a dot for each, and a line for the average of the last 7 days. */
+function trend(parent, title, items, key, unit) {
+  const known = items.filter(d => d[key] != null);
+  if (!known.length) return;
+  const list = slots(known), H = 180;
+  const values = list.map(s => meanOf(s, d => d[key]));
+  // A week needs three values for its average to mean something.
+  const smooth = range !== "days" ? values : list.map(s => {
+    const to = utc(s.date), week = known.filter(d => { const ago = (to - utc(d.date)) / 864e5; return ago >= 0 && ago < 7; });
+    return week.length >= 3 ? mean(week.map(d => d[key])) : null;
+  });
+  const all = [...values, ...smooth].filter(v => v != null), marks = ticks(Math.min(...all), Math.max(...all), 3);
+  const y = v => H - 24 - (v - marks[0]) / (marks.at(-1) - marks[0] || 1) * (H - 34);
+  slotChart(parent, perDay(title), list, {
+    marks, y, H,
+    entries: range === "days" ? [{ name: t("web.each_night"), fill: "point", shape: "dot" }, { name: t("web.week_mean"), fill: "line", shape: "line" }] : null,
+    rows: s => {
+      const i = list.indexOf(s), rows = [[`${number(values[i])} ${unit}`, range === "days" ? t("web.each_night") : ""]];
+      if (range === "days" && smooth[i] != null) rows.push([`${number(smooth[i])} ${unit}`, t("web.week_mean")]);
+      return rows;
+    },
+    draw(root, at) {
+      let d = "", pen = false;
+      smooth.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? "L" : "M"}${at(i, 0)} ${y(v)}`; pen = true; });
+      svg(root, "path", { d, class: "line", "pointer-events": "none" });
+      values.forEach((v, i) => { if (v != null) svg(root, "circle", { cx: at(i, 0), cy: y(v), r: 4, class: "point", "pointer-events": "none" }); });
+    },
+  });
+}
+
+/** When each night begins and ends, the evening at the top. */
+function schedule(parent, nights, pick) {
+  const H = 240, list = slots(nights);
+  const bed = d => { const [h, m] = d.sleep_start.split(":").map(Number); return (h * 60 + m + 720) % 1440 - 720; };
+  const up = d => bed(d) + d.sleep_minutes + d.awake_minutes;
+  const known = list.filter(s => s.items.length);
+  const low = Math.floor(Math.min(...known.map(s => meanOf(s, bed))) / 120) * 120, high = Math.ceil(Math.max(...known.map(s => meanOf(s, up))) / 120) * 120;
+  const marks = [];
+  for (let m = high; m >= low; m -= 120) marks.push(m);
+  const y = m => 10 + (m - low) / (high - low) * (H - 34);
+  slotChart(parent, perDay(t("web.schedule")), list, {
+    marks, y, H, format: hhmm, pick,
+    rows: s => [[`${hhmm(meanOf(s, bed))} – ${hhmm(meanOf(s, up))}`, ""], [hours(Math.round(meanOf(s, d => d.sleep_minutes))), t("web.asleep")]],
+    draw(root, at, slot) {
+      const width = Math.min(14, slot - 4);
+      list.forEach((s, i) => {
+        if (!s.items.length) return;
+        const top = y(meanOf(s, bed));
+        svg(root, "rect", { x: at(i, width), y: top, width, height: y(meanOf(s, up)) - top, rx: 4, class: "f1", "pointer-events": "none" });
+      });
+    },
+  });
+}
+
+const STAGES = [["awake", "f0"], ["rem", "f3"], ["light", "f2"], ["deep", "f1"]];
+function hypnogram(card, night, title) {
+  const W = innerWidthOf(card), H = 170, left = 76, row = (H - 30) / STAGES.length;
+  const root = svg(card, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title });
+  const x = s => left + s / night.seconds * (W - left - 6), from = wall(night.start), at = s => iso(new Date(+from + s * 1000), 11, 16);
+  STAGES.forEach(([stage], i) => {
+    svg(root, "text", { x: left - 8, y: row * i + row / 2 + 4, "text-anchor": "end" }, t(`web.${stage}`));
+    svg(root, "line", { x1: left, x2: W, y1: row * (i + 1), y2: row * (i + 1), class: i === 3 ? "baseline" : "gridline" });
+  });
+  const first = (3600 - (+from / 1000) % 3600) % 3600, step = W < 560 ? 7200 : 3600;
+  for (let s = first; s < night.seconds; s += step) svg(root, "text", { x: Math.min(x(s), W - 16), y: H - 8, "text-anchor": "middle" }, at(s));
+  night.phases.forEach((p, i) => {
+    const end = night.phases[i + 1]?.at ?? night.seconds, lane = STAGES.findIndex(([stage]) => stage === p.stage);
+    if (end <= p.at) return;
+    const block = svg(root, "rect", { x: x(p.at), y: row * lane + 6, width: Math.max(1.5, x(end) - x(p.at) - 1), height: row - 12, rx: 2, class: STAGES[lane][1] });
+    block.addEventListener("pointermove", e => tip(e.clientX, e.clientY, `${at(p.at)} – ${at(end)}`, [[hours(Math.round((end - p.at) / 60)), t(`web.${p.stage}`)]]));
+    block.addEventListener("pointerleave", hideTip);
+  });
+}
+
+function zoneBars(parent, zones) {
+  const total = zones.reduce((n, z) => n + z.seconds, 0);
+  if (!total) return;
+  const card = add(parent, "section", { className: "card" });
+  add(card, "h3", { textContent: bare(t("web.zones")) });
+  const most = Math.max(...zones.map(z => z.seconds)), grid = add(card, "div", { className: "zones" });
+  zones.forEach((z, i) => {
+    add(grid, "span", { textContent: t("web.zone", { n: i + 1 }) });
+    add(grid, "span", { className: "muted", textContent: `${z.low}–${z.high} bpm` });
+    const bar = svg(add(grid, "span"), "svg", { viewBox: "0 0 100 10", preserveAspectRatio: "none", "aria-hidden": "true" });
+    svg(bar, "rect", { width: z.seconds / most * 100, height: 10, class: `z${i + 1}` });
+    add(grid, "span", { className: "num", textContent: `${clock(z.seconds)} · ${number(100 * z.seconds / total)} %` });
   });
 }
 
@@ -203,10 +363,154 @@ function table(parent, columns, items) {
 // -- views -----------------------------------------------------------------
 
 const EMPTY = { sessions: [], days: [] };
-let devices = [], serial = null, history = EMPTY, current = "sessions", request = 0;
+let devices = [], serial = null, history = EMPTY, current = "overview", request = 0;
+
+function tile(parent, name, value, note) {
+  const box = add(parent, "div");
+  add(box, "dt", { textContent: name });
+  add(box, "dd", { textContent: value });
+  if (note) add(box, "dd", { className: "note", textContent: note });
+}
+const empty = (view, key) => add(view, "p", { className: "muted", textContent: t(key) });
+
+async function showOverview(view) {
+  if (!history.sessions.length && !history.days.length) return empty(view, "web.empty");
+  const mine = request, found = await api(`${base()}/overview`);
+  if (mine !== request) return;
+  if (found.stale) add(view, "p", { className: "notice", textContent: t("web.stale", { n: found.stale }) });
+  const shown = { sleep: ["web.sleep_average", v => hours(Math.round(v))], night_hr: ["web.night_hr", v => `${number(v)} bpm`], night_hrv: ["web.hrv", v => `${number(v)} ms`], steps: ["web.steps_average", v => number(v)], active: ["web.active_average", v => number(v)] };
+  const averages = Object.entries(shown).filter(([name]) => found.averages[name]?.recent != null);
+  if (averages.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.averages") });
+    const tiles = add(card, "dl", { className: "tiles" });
+    for (const [name, [label, show]] of averages) {
+      const a = found.averages[name];
+      tile(tiles, bare(t(label)), show(a.recent), [a.usual != null && t("web.usual", { value: show(a.usual) }), t("web.until", { n: a.count, date: day(a.end) })].filter(Boolean).join(" · "));
+    }
+  }
+  if (found.advice.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.advice") });
+    const list = add(card, "ul", { className: "advice" });
+    for (const a of found.advice) {
+      const item = add(list, "li", { className: a.level });
+      add(item, "strong", { textContent: t(`web.level.${a.level}`) });
+      const text = add(item, "p", { textContent: a.text + " " });
+      if (a.source) add(text, "a", { href: a.source, target: "_blank", rel: "noreferrer", textContent: t("web.source") });
+    }
+    add(card, "p", { className: "muted small", textContent: t("web.advice_note") });
+  }
+  const { sports, days } = found.records;
+  if (!Object.keys(sports).length && !Object.keys(days).length) return;
+  const card = add(view, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.records") });
+  const best = (tiles, name, value, r) => {
+    tile(tiles, name, value, fullDay(r.date));
+    const s = r.id && history.sessions.find(x => x.id === r.id);
+    if (s) tiles.lastChild.lastChild.replaceChildren(add(null, "button", { className: "link", textContent: fullDay(r.date), onclick: () => { mark("sessions"); open(() => showSession($("view"), s)); } }));
+  };
+  if (Object.keys(days).length) {
+    const tiles = add(card, "dl", { className: "tiles" });
+    if (days.steps) best(tiles, t("web.most_steps"), number(days.steps.value), days.steps);
+    if (days.sleep) best(tiles, t("web.longest_night"), hours(days.sleep.value), days.sleep);
+  }
+  for (const [sport, kept] of Object.entries(sports)) {
+    add(card, "h4", { textContent: `${sport} · ${t("web.sessions_count", { n: kept.count })}` });
+    const tiles = add(card, "dl", { className: "tiles" }), { distance, duration, ascent } = kept.best;
+    if (distance) best(tiles, t("web.longest_distance"), `${number(distance.value / 1000, 2)} km`, distance);
+    if (duration) best(tiles, t("web.longest_duration"), clock(duration.value), duration);
+    if (ascent) best(tiles, t("web.highest_ascent"), `${number(ascent.value)} m`, ascent);
+    for (const [meters, r] of Object.entries(kept.efforts)) best(tiles, t("web.fastest", { distance: `${number(meters / 1000, meters % 1000 ? 1 : 0)} km` }), clock(r.value), r);
+  }
+}
+
+function showSleep(view) {
+  const nights = history.days.filter(d => d.sleep_minutes != null);
+  if (!nights.length) return empty(view, "web.no_nights");
+  const card = add(null, "section", { className: "card" });
+  const head = add(card, "div", { className: "row spread" }), title = add(head, "h3");
+  const list = add(head, "select", { "aria-label": t("web.choose_night") });
+  nights.toReversed().forEach(d => add(list, "option", { value: d.date, textContent: fullDay(d.date) }));
+  const body = add(card, "div");
+  const pick = async date => {
+    const mine = request, d = nights.find(n => n.date === date);
+    list.value = date;
+    title.textContent = t("web.night_of", { date: fullDay(date) });
+    let night;
+    try { night = await api(`${base()}/night/${date}`); } catch (e) { return say(e.message, true); }
+    if (mine !== request || list.value !== date) return;
+    body.replaceChildren();
+    const tiles = add(body, "dl", { className: "tiles" });
+    tile(tiles, t("web.asleep"), hours(d.sleep_minutes));
+    tile(tiles, t("web.night"), `${d.sleep_start} – ${d.sleep_end}`);
+    tile(tiles, t("web.efficiency"), `${number(100 * d.sleep_minutes / (d.sleep_minutes + d.awake_minutes || 1))} %`);
+    tile(tiles, t("web.night_hr"), d.night_hr == null ? "–" : `${number(d.night_hr)} bpm`);
+    tile(tiles, bare(t("web.hrv")), d.night_hrv == null ? "–" : `${number(d.night_hrv)} ms`);
+    if (night.phases.length) hypnogram(body, night, title.textContent);
+  };
+  list.onchange = () => pick(list.value);
+  view.append(card);
+  pick(nights.at(-1).date);
+
+  rangePicker(view, box => {
+    schedule(box, nights, date => { pick(date); card.scrollIntoView({ block: "nearest" }); });
+    const slotList = slots(nights);
+    const stage = (key, fill) => ({ name: t(`web.${key}`), fill, value: s => (meanOf(s, d => d[`${key}_minutes`]) ?? 0) / 60, show: s => hours(Math.round(meanOf(s, d => d[`${key}_minutes`]))) });
+    bars(box, perDay(t("web.stages")), slotList, [stage("deep", "f1"), stage("light", "f2"), stage("rem", "f3")]);
+    add(box, "p", { className: "muted small", textContent: t("web.stages_note") });
+    trend(box, t("web.night_hr_chart"), nights, "night_hr", "bpm");
+    trend(box, t("web.hrv_chart"), nights, "night_hrv", "ms");
+  });
+  const details = add(view, "details", { className: "card" });
+  add(details, "summary", { textContent: t("web.table") });
+  table(details, [
+    { name: t("web.date"), text: true, show: d => fullDay(d.date) },
+    { name: t("web.night"), show: d => `${d.sleep_start} – ${d.sleep_end}` },
+    { name: t("web.asleep"), show: d => hours(d.sleep_minutes) },
+    { name: t("web.deep"), show: d => hours(d.deep_minutes) },
+    { name: t("web.light"), show: d => hours(d.light_minutes) },
+    { name: t("web.rem"), show: d => hours(d.rem_minutes) },
+    { name: t("web.awake"), show: d => hours(d.awake_minutes) },
+    { name: t("web.night_hr"), show: d => number(d.night_hr) },
+    { name: t("web.hrv"), show: d => number(d.night_hrv) },
+  ], nights.toReversed());
+}
+
+const WORN = 600; // same as in trends.py
+function showActivity(view) {
+  const moved = history.days.filter(d => d.steps || d.worn_minutes);
+  if (!moved.length) return empty(view, "web.empty");
+  rangePicker(view, box => {
+    const list = slots(moved);
+    // Averages leave out days when the watch was hardly worn; a single day shows what there is.
+    const value = (s, f) => meanOf(range === "days" ? s : { items: s.items.filter(d => d.worn_minutes >= WORN) }, f);
+    bars(box, perDay(t("web.steps")), list, [{ name: t("web.steps"), fill: "f1", value: s => value(s, d => d.steps) ?? 0, show: s => number(value(s, d => d.steps)) }]);
+    const minutes = (key, fill) => ({ name: t(`web.${key}`), fill, value: s => value(s, d => d[`${key}_minutes`]) ?? 0, show: s => number(value(s, d => d[`${key}_minutes`])) });
+    if (moved.some(d => d.moderate_minutes || d.vigorous_minutes)) bars(box, perDay(t("web.active_chart")), list, [minutes("moderate", "f1"), minutes("vigorous", "f2")], 180);
+    add(box, "p", { className: "muted small", textContent: t("web.not_worn") });
+  });
+  const details = add(view, "details", { className: "card" });
+  add(details, "summary", { textContent: t("web.table") });
+  table(details, [
+    { name: t("web.date"), text: true, show: d => fullDay(d.date) },
+    { name: t("web.steps"), show: d => number(d.steps) },
+    { name: t("web.distance"), show: d => d.distance == null ? "–" : `${number(d.distance / 1000, 1)} km` },
+    { name: t("web.calories"), show: d => number(d.calories) },
+    { name: t("web.moderate"), show: d => number(d.moderate_minutes) },
+    { name: t("web.vigorous"), show: d => number(d.vigorous_minutes) },
+    { name: t("web.worn"), show: d => hours(d.worn_minutes) },
+  ], moved.toReversed());
+}
 
 function showSessions(view) {
-  if (!history.sessions.length) return add(view, "p", { className: "muted", textContent: t("web.empty") });
+  if (!history.sessions.length) return empty(view, "web.empty");
+  const timed = history.sessions.filter(s => s.zones.length).map(s => ({ ...s, date: s.start.slice(0, 10) })).reverse();
+  if (timed.length) rangePicker(view, box => {
+    const list = slots(timed).map(s => ({ ...s, sum: true }));
+    const minutes = (s, i) => s.items.reduce((n, x) => n + (x.zones[i]?.seconds ?? 0), 0) / 60;
+    bars(box, t("web.zones"), list, [0, 1, 2, 3, 4].map(i => ({ name: t("web.zone", { n: i + 1 }), fill: `z${i + 1}`, value: s => minutes(s, i), show: s => number(minutes(s, i)) })));
+  });
   table(add(view, "section", { className: "card" }), [
     { name: t("web.sport"), text: true, show: s => add(null, "button", { textContent: s.title, onclick: () => open(() => showSession(view, s)) }) },
     { name: t("web.date"), text: true, show: s => `${fullDay(s.start)}, ${time(s.start)}` },
@@ -226,15 +530,14 @@ async function showSession(view, s) {
   for (const f of ["gpx", "tcx"]) add(top, "a", { className: "button", href: `/export/${encodeURIComponent(serial)}/${s.id}.${f}?lang=${lang}`, textContent: f.toUpperCase(), download: "" });
   add(view, "h2", { textContent: `${s.title}, ${fullDay(s.start)}` }).style.marginTop = "16px";
   const tiles = add(view, "dl", { className: "tiles" });
-  const tile = (name, value) => { const d = add(tiles, "div"); add(d, "dt", { textContent: name }); add(d, "dd", { textContent: value }); };
   const climbed = key => detail.exercises.some(e => e[key] != null) ? `${number(detail.exercises.reduce((n, e) => n + (e[key] ?? 0), 0))} m` : "–";
-  tile(t("web.duration"), clock(s.duration));
-  tile(t("web.distance"), `${number(s.distance / 1000, 2)} km`);
-  tile(t("web.avg_hr"), number(s.hr_avg));
-  tile(t("web.max_hr"), number(s.hr_max));
-  tile(t("web.ascent"), climbed("ascent"));
-  tile(t("web.descent"), climbed("descent"));
-  tile(t("web.calories"), number(s.calories));
+  tile(tiles, t("web.duration"), clock(s.duration));
+  tile(tiles, t("web.distance"), `${number(s.distance / 1000, 2)} km`);
+  tile(tiles, t("web.avg_hr"), number(s.hr_avg));
+  tile(tiles, t("web.max_hr"), number(s.hr_max));
+  tile(tiles, t("web.ascent"), climbed("ascent"));
+  tile(tiles, t("web.descent"), climbed("descent"));
+  tile(tiles, t("web.calories"), number(s.calories));
   for (const e of detail.exercises) {
     if (detail.exercises.length > 1) add(view, "h2", { textContent: e.sport });
     const p = e.points, followers = [], cursor = { rows: [], follow: f => followers.push(f) };
@@ -247,39 +550,59 @@ async function showSession(view, s) {
     lineChart(right, t("web.heart_rate"), p.elapsed, p.hr, 0, cursor);
     lineChart(right, t("web.altitude"), p.elapsed, p.altitude, 0, cursor);
     lineChart(right, t("web.speed"), p.elapsed, p.speed, 1, cursor);
+    zoneBars(left.isConnected ? left : right, e.zones);
   }
 }
 
-function showDays(view) {
-  if (!history.days.length) return add(view, "p", { className: "muted", textContent: t("web.empty") });
-  const walked = history.days.filter(d => d.steps != null).slice(-DAYS_SHOWN), slept = history.days.filter(d => d.sleep_minutes != null).slice(-DAYS_SHOWN);
-  if (walked.length) bars(view, `${t("web.steps")} · ${t("web.recorded", { n: walked.length })}`, walked, [{ name: t("web.steps"), fill: "f1", value: d => d.steps, show: d => number(d.steps) }]);
-  const stage = (name, key, fill) => ({ name, fill, value: d => d[key] / 60, show: d => hours(d[key]) });
-  if (slept.length) bars(view, `${t("web.sleep")} · ${t("web.recorded", { n: slept.length })}`, slept, [stage(t("web.deep"), "deep_minutes", "f1"), stage(t("web.light"), "light_minutes", "f2"), stage(t("web.rem"), "rem_minutes", "f3")]);
-  const details = add(view, "details", { className: "card" });
-  add(details, "summary", { textContent: t("web.table") });
-  table(details, [
-    { name: t("web.date"), text: true, show: d => fullDay(d.date) },
-    { name: t("web.steps"), show: d => number(d.steps) },
-    { name: t("web.calories"), show: d => number(d.calories) },
-    { name: t("web.night"), show: d => d.sleep_start ? `${d.sleep_start} – ${d.sleep_end}` : "–" },
-    { name: t("web.asleep"), show: d => hours(d.sleep_minutes) },
-    { name: t("web.deep"), show: d => hours(d.deep_minutes) },
-    { name: t("web.light"), show: d => hours(d.light_minutes) },
-    { name: t("web.rem"), show: d => hours(d.rem_minutes) },
-    { name: t("web.night_hr"), show: d => number(d.night_hr) },
-    { name: t("web.hrv"), show: d => number(d.night_hrv) },
-  ], history.days.toReversed());
+function showBackup(view) {
+  const card = add(view, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.backups") });
+  add(card, "p", { className: "muted", textContent: t("web.backups_note") });
+  const row = add(card, "div", { className: "row actions" });
+  const file = add(null, "input", { type: "file", accept: ".zip", hidden: true });
+  const run = (key, action) => {
+    const button = add(row, "button", { textContent: t(key) });
+    return async () => {
+      button.disabled = true;
+      button.textContent = t("web.preparing");
+      try { await action(); } catch (e) { say(e.message, true); }
+      button.disabled = false;
+      button.textContent = t(key);
+    };
+  };
+  const save = run("web.download_backup", async () => {
+    const r = await fetch(`/backup.zip?lang=${lang}`);
+    if (!r.ok) throw new Error((await r.json()).error);
+    const name = r.headers.get("Content-Disposition").match(/"(.+)"/)[1], url = URL.createObjectURL(await r.blob());
+    add(null, "a", { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say(t("web.backup_ready"));
+  });
+  row.firstChild.onclick = save;
+  const bring = run("web.import_backup", async () => {
+    const r = await fetch("/api/restore", { method: "POST", headers: { "Accept-Language": lang, "Content-Type": "application/zip" }, body: file.files[0] });
+    const result = await r.json();
+    file.value = "";
+    if (!r.ok) throw new Error(result.error);
+    await refresh();
+    history = serial ? await api(`${base()}/history`) : EMPTY;
+    say(t("web.imported", { n: result.added, unchanged: result.unchanged, kept: result.kept }));
+  });
+  row.lastChild.onclick = () => file.click();
+  file.onchange = () => file.files.length && bring();
+  row.append(file);
 }
 
-async function showSettings(view) {
+async function showSettings(page) {
+  const view = add(page, "div");
+  showBackup(page);
   const mine = request;
-  if (!device()?.connected) return add(view, "p", { className: "muted", textContent: t("web.offline") });
+  if (!device()?.connected) return empty(view, "web.offline").classList.add("spaced");
   const found = await api(`${base()}/settings`);
   if (mine !== request) return;
-  if (!found.length) return add(view, "p", { className: "muted", textContent: t("web.no_settings") });
+  if (!found.length) return empty(view, "web.no_settings").classList.add("spaced");
   const changes = {}, saveText = n => n ? t("web.save_changes", { n }) : t("web.save");
-  const bar = add(null, "div", { className: "row" });
+  const bar = add(null, "div", { className: "row spaced" });
   const save = add(bar, "button", { className: "primary", textContent: t("web.save"), disabled: true });
   add(bar, "p", { className: "muted", textContent: t("web.backup") });
   for (const [group, present] of Map.groupBy(found, s => s.group)) {
@@ -333,10 +656,14 @@ async function open(show) {
   $("view").replaceChildren();
   try { await show(); } catch (e) { say(e.message, true); }
 }
-function select(tab) {
+const TABS = { overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions, settings: showSettings };
+function mark(tab) {
   current = tab;
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
-  return open(() => ({ sessions: showSessions, days: showDays, settings: showSettings })[tab]($("view")));
+}
+function select(tab) {
+  mark(tab);
+  return open(() => TABS[tab]($("view")));
 }
 
 const device = () => devices.find(d => d.serial === serial);
@@ -388,7 +715,7 @@ $("device").onchange = async () => {
   try { await reload(); } catch (e) { say(e.message, true); }
   refresh();
 };
-for (const tab of ["sessions", "days", "settings"]) {
+for (const tab in TABS) {
   const b = add($("tabs"), "button", { textContent: t(`web.${tab}`), onclick: () => select(tab) });
   b.dataset.tab = tab;
   b.setAttribute("role", "tab");

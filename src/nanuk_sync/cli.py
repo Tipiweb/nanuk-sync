@@ -6,10 +6,10 @@ import argparse
 import csv
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, data, i18n, settings, wire
+from . import __version__, backup, data, i18n, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -133,6 +133,56 @@ def cmd_days(args) -> None:
         writer.writerow(getattr(day, name) for name in names)
 
 
+def cmd_advice(args) -> None:
+    root = copied_dir(args)
+    days = data.days(root)
+    found = trends.advice(root, days)
+    if old := trends.stale(days, date.today()):
+        print(t("web.stale", n=old))
+    for a in found:
+        print(f"{'!' if a.level == 'watch' else '-'} {a.text}")
+        if a.source:
+            print(f"  {a.source}")
+    if not found:
+        print(t("cli.no_advice"))
+
+
+def cmd_records(args) -> None:
+    root = copied_dir(args)
+    found = trends.records(root, data.days(root), i18n.language())
+    lines = []
+    for sport, kept in found["sports"].items():
+        best = kept["best"]
+        lines += [(sport, t("web.longest_distance"), f"{b['value'] / 1000:.2f} km", b) for b in _only(best, "distance")]
+        lines += [(sport, t("web.longest_duration"), _duration(b["value"]), b) for b in _only(best, "duration")]
+        lines += [(sport, t("web.highest_ascent"), f"{b['value']:.0f} m", b) for b in _only(best, "ascent")]
+        for meters, b in sorted(kept["efforts"].items()):
+            name = t("web.fastest", distance=f"{meters / 1000:g} km")
+            lines.append((sport, name, _duration(b["value"]), b))
+    lines += [("", t("web.most_steps"), i18n.number(b["value"]), b) for b in _only(found["days"], "steps")]
+    lines += [("", t("web.longest_night"), _duration(b["value"] * 60)[:-3], b) for b in _only(found["days"], "sleep")]
+    for sport, name, value, b in lines:
+        print(f"{b['date']}  {value:>9}  {name}{f' ({sport})' if sport else ''}")
+
+
+def _only(found: dict, name: str) -> list[dict]:
+    return [found[name]] if name in found else []
+
+
+def cmd_backup(args) -> None:
+    target = args.file or Path(backup.default_name(datetime.now()))
+    print(t("cli.saved", n=backup.create(args.dir, target), file=target))
+
+
+def cmd_verify(args) -> None:
+    print(t("cli.verified", n=backup.check(args.file)))
+
+
+def cmd_import(args) -> None:
+    result = backup.restore(args.file, args.dir)
+    print(t("cli.imported", n=result.added, unchanged=result.unchanged, kept=result.kept))
+
+
 def _hint(kind) -> str:
     allowed = kind.describe()
     if allowed["type"] == "choice":
@@ -238,12 +288,20 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("-f", "--format", choices=FORMATS, default="gpx", help=t("cli.help.format"))
     c.add_argument("-o", "--output", type=Path, default=Path("."), help=t("cli.help.output"))
     command("days", cmd_days)
+    command("advice", cmd_advice)
+    command("records", cmd_records)
+    c = command("backup", cmd_backup)
+    c.add_argument("file", nargs="?", type=Path, help=t("cli.help.backup_file"))
+    c = command("verify", cmd_verify)
+    c.add_argument("file", type=Path, help=t("cli.help.backup_source"))
+    c = command("import", cmd_import)
+    c.add_argument("file", type=Path, help=t("cli.help.backup_source"))
     command("settings", cmd_settings)
     c = command("set", cmd_set)
     c.add_argument("change", nargs="+", metavar=t("cli.pair"))
     c.add_argument("-y", "--yes", action="store_true", help=t("cli.help.yes"))
     c = command("restore", cmd_restore)
-    c.add_argument("backup", type=Path, help=t("cli.help.backup"))
+    c.add_argument("backup", type=Path, help=t("cli.help.settings_backup"))
     c = command("clock", cmd_clock)
     c.add_argument("--set", action="store_true", help=t("cli.help.set_clock"))
     c = command("ls", cmd_ls)

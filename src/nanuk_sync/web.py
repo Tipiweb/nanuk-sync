@@ -6,16 +6,19 @@ import hmac
 import json
 import re
 import secrets
+import shutil
+import tempfile
 import threading
 import webbrowser
 from dataclasses import asdict
+from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, cli, data, i18n, settings, wire
+from . import __version__, backup, cli, data, i18n, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -26,6 +29,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
 }
+UPLOAD_MAX = 2 << 30
 COLUMNS = ("elapsed", "hr", "altitude", "speed", "lat", "lon")
 
 
@@ -92,11 +96,22 @@ class App:
                 "calories": s.calories,
                 "hr_avg": s.hr_avg,
                 "hr_max": s.hr_max,
+                "zones": [asdict(z) for z in s.zones],
                 "title": s.name or s.sport,
             }
             for s in data.sessions(root, i18n.language())
         ]
         return {"sessions": found[::-1], "days": [asdict(d) for d in data.days(root)]}
+
+    def overview(self, serial: str) -> dict:
+        return trends.overview(data.device_dir(self.root, serial), i18n.language())
+
+    def night(self, serial: str, day: str) -> dict | None:
+        return data.night(data.device_dir(self.root, serial), day)
+
+    def restore(self, source: Path) -> dict:
+        with self.lock:  # not during a copy
+            return asdict(backup.restore(source, self.root))
 
     def _session(self, serial: str, session_id: str):
         root = data.device_dir(self.root, serial)
@@ -114,6 +129,7 @@ class App:
                     "sport": e.sport,
                     "ascent": e.ascent,
                     "descent": e.descent,
+                    "zones": [asdict(z) for z in e.zones],
                     "points": {c: [getattr(p, c) for p in e.points] for c in COLUMNS},
                 }
                 for e in exercises
@@ -137,10 +153,10 @@ class Handler(BaseHTTPRequestHandler):
     def _cookie(self) -> str:
         return f"nanuk-sync-{self.server.server_port}"
 
-    def _send(self, status: int, body: bytes, content_type: str, **headers: str) -> None:
+    def _head(self, status: int, length: int, content_type: str, **headers: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -152,6 +168,9 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
+
+    def _send(self, status: int, body: bytes, content_type: str, **headers: str) -> None:
+        self._head(status, len(body), content_type, **headers)
         self.wfile.write(body)
 
     def _json(self, value, status: int = 200) -> None:
@@ -191,6 +210,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, t("error.not_found")) if result is None else self._json(result)
 
+    def _backup(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanuk-sync-") as directory:
+            target = Path(directory) / backup.default_name(datetime.now())
+            try:
+                with self.app.lock:  # not during a copy
+                    backup.create(self.app.root, target)
+            except (ValueError, OSError) as e:
+                self._error(400 if isinstance(e, ValueError) else 503, str(e))
+                return
+            name = f'attachment; filename="{target.name}"'
+            with open(target, "rb") as f:
+                self._head(200, target.stat().st_size, "application/zip", Content_Disposition=name)
+                shutil.copyfileobj(f, self.wfile)
+
+    def _restore(self, size: int) -> None:
+        if size > UPLOAD_MAX:
+            self._error(413, t("error.too_large"))
+            return
+        with tempfile.TemporaryDirectory(prefix="nanuk-sync-") as directory:
+            source = Path(directory) / "backup.zip"
+            with open(source, "wb") as f:
+                while size > 0 and (chunk := self.rfile.read(min(size, 1 << 20))):
+                    f.write(chunk)
+                    size -= len(chunk)
+            self._run(self.app.restore, source)
+
     def _choose_language(self, url) -> None:
         wanted = parse_qs(url.query).get("lang") or self.headers.get("Accept-Language", "").split(",")
         i18n.use(i18n.match(wanted))
@@ -210,8 +255,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(i18n.catalog(i18n.language()))
         elif url.path == "/api/devices":
             self._run(self.app.devices)
+        elif url.path == "/backup.zip":
+            self._backup()
         elif m := re.fullmatch(r"/api/([^/]+)/history", path):
             self._run(self.app.history, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/overview", path):
+            self._run(self.app.overview, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/night/([\d-]+)", path):
+            self._run(self.app.night, m[1], m[2])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.settings, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/session/([\d-]+)", path):
@@ -234,13 +285,17 @@ class Handler(BaseHTTPRequestHandler):
         self._choose_language(url)
         if not self._allowed(url):
             return
-        # A page from another origin cannot send this content type without a
+        # A page from another origin cannot send these content types without a
         # CORS preflight, which this server never answers.
-        if self.headers.get("Content-Type") != "application/json":
+        wanted = "application/zip" if url.path == "/api/restore" else "application/json"
+        if self.headers.get("Content-Type") != wanted:
             self._error(415, t("error.request"))
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
+            if url.path == "/api/restore" and size >= 0:
+                self._restore(size)
+                return
             if not 0 <= size <= 65536:
                 raise ValueError
             body = json.loads(self.rfile.read(size))

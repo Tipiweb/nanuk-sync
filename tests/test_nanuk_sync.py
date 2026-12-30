@@ -7,17 +7,18 @@ import tempfile
 import threading
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fake import FakeLoop, FakeWatch, clock, local, session_files
+from fake import FakeLoop, FakeWatch, clock, local, packed, session_files
 
 import nanuk_sync
-from nanuk_sync import cli, data, device, export, i18n, settings, wire
+from nanuk_sync import backup, cli, data, device, export, i18n, settings, trends, wire
 from nanuk_sync.device import DeviceError, Port, StatusError, Watch
 from nanuk_sync.sync import pull
 from nanuk_sync.web import App, make_server
@@ -79,11 +80,27 @@ class LanguageTest(Base):
         code = "".join(p.read_text() for p in [*source.glob("*.py"), source / "static/app.js"])
         used = set(re.findall(r"""["'`]((?:error|cli|web)\.[\w.]+)["'`]""", code))
         used |= {f"cli.help.{name}" for name in re.findall(r'command\("(\w+)"', code)}
-        used |= {f"web.{tab}" for tab in ("sessions", "days", "settings")}
+        script = (source / "static/app.js").read_text()
+        used |= {f"web.{tab}" for tab in re.findall(r"(\w+): show[A-Z]", script)}
+        used |= {f"web.range.{name}" for name in ("days", "weeks", "months")}
+        used |= {f"web.level.{name}" for name in ("good", "watch", "info")}
+        used |= {f"web.{stage}" for stage in ("awake", "rem", "light", "deep", "moderate", "vigorous")}
+        for topic, *ends in (
+            ("sleep", "few"),
+            ("duration", "short", "enough"),
+            ("regularity", "irregular", "regular"),
+            ("efficiency", "low", "high"),
+            ("recovery", "few", "low", "mixed", "heart", "usual"),
+            ("activity", "few", "short", "enough"),
+            ("steps", "short", "enough"),
+        ):
+            used |= {f"advice.{topic}.{end}" for end in ends}
         for key, setting in settings.SETTINGS.items():
             used |= {f"setting.{key}", f"group.{setting.group}"}
             used |= {f"value.{value}" for value in setting.kind.describe().get("choices", [])}
-        known = {key for key in i18n.catalog("en") if key != "language" and not key.startswith("status.")}
+        known = {
+            key for key in i18n.catalog("en") if key not in ("language", "thousands") and not key.startswith("status.")
+        }
         self.assertEqual(used, known)
 
     def test_choice(self):
@@ -345,8 +362,274 @@ class DataTest(Base):
         stages = (day.awake_minutes, day.deep_minutes, day.light_minutes, day.rem_minutes, day.sleep_minutes)
         self.assertEqual(stages, (10, 60, 30, 20, 110))
 
+    def test_night(self):
+        phases = [
+            wire.message(5, [wire.uint(1, at), wire.uint(2, state)]) for at, state in ((0, -5), (600, -3), (900, 0))
+        ]
+        times = [wire.message(1, local(2026, 3, 1, 23, 0)), wire.message(2, local(2026, 3, 2, 1, 0))]
+        self.write("U/0/20260302/SLEEP/SLEEPRES.BPB", wire.serialize(times + phases))
+        night = data.night(self.dir, "2026-03-02")
+        self.assertEqual((night["start"], night["seconds"]), ("2026-03-01T23:00:00+01:00", 7200))
+        self.assertEqual(night["phases"], [{"at": 0, "stage": "light"}, {"at": 600, "stage": "rem"}])
+        self.assertIsNone(data.night(self.dir, "2026-03-03"))
+
+    def write(self, name, content):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_zones(self):
+        def zones(low, *times):
+            return wire.serialize(
+                [
+                    wire.message(
+                        1, [wire.message(1, [wire.uint(1, low), wire.uint(2, low + 9)]), wire.message(2, clock(*x))]
+                    )
+                    for x in times
+                ]
+            )
+
+        self.write("U/0/20260301/E/100000/00/ZONES.BPB", zones(90, (0, 1, 0), (0, 0, 30)))
+        self.write("U/0/20260301/E/100000/01/BASE.BPB", b"")
+        self.write("U/0/20260301/E/100000/01/ZONES.BPB", zones(90, (0, 2, 0)))
+        [session] = data.sessions(self.dir)
+        self.assertEqual([(z.low, z.high, z.seconds) for z in session.zones], [(90, 99, 180), (90, 99, 30)])
+
+    def test_activity(self):
+        def day(name, steps, minutes, samples=()):
+            times = [wire.message(n, clock(m // 60, m % 60)) for n, m in enumerate(minutes, 1)]
+            fields = [wire.message(1, [wire.uint(1, 2026)]), wire.uint(2, steps), wire.uint(5, 1500)]
+            fields += [wire.message(7, times), wire.float32(8, steps * 0.7)]
+            self.write(f"U/0/{name}/DSUM/DSUM.BPB", wire.serialize(fields))
+            for i, counts in enumerate(samples):
+                self.write(f"U/0/{name}/ACT/ASAMPL{i}.BPB", wire.serialize([packed(5, counts)]))
+
+        day("20260401", 5000, (0, 480, 500, 400, 30, 10, 15, 5), [[4990]])
+        day("20260402", 0, (1440, 0, 0, 0, 0, 0, 0, 0))
+        day("20260403", 12, (100, 480, 500, 360, 0, 0, 0, 0), [[3000, 2800], [12]])
+        normal, unworn, restarted = data.days(self.dir)
+        self.assertEqual((normal.steps, normal.worn_minutes), (5000, 960))
+        self.assertEqual((normal.moderate_minutes, normal.vigorous_minutes), (40, 20))
+        self.assertEqual((unworn.steps, unworn.worn_minutes), (None, 0))
+        self.assertEqual((restarted.steps, restarted.distance, restarted.calories), (5812, None, None))
+
     def test_duration(self):
         self.assertEqual(data.seconds(data.Msg(wire.serialize(clock(1, 2, 3, 500)))), 3723.5)
+
+
+class TrendsTest(Base):
+    END = date(2026, 5, 31)
+
+    def day(self, ago, **values):
+        return data.Day((self.END - timedelta(days=ago)).isoformat(), **values)
+
+    def night(self, ago, minutes=440, start="22:30", awake=20, hr=50, hrv=60):
+        values = {"sleep_minutes": minutes, "awake_minutes": awake, "sleep_start": start}
+        return self.day(ago, night_hr=hr, night_hrv=hrv, **values)
+
+    def advice(self, days):
+        days = sorted(days, key=lambda d: d.date)
+        return {a.topic: (a.level, a.text) for a in trends.advice(self.dir, days)}
+
+    def level(self, days, topic):
+        return self.advice(days)[topic][0]
+
+    def test_averages(self):
+        nights = [self.night(ago, 400 if ago < 7 else 460) for ago in range(40, -1, -1)]
+        found = trends.averages(nights)["sleep"]
+        self.assertEqual((found["end"], found["count"], found["recent"], found["usual"]), ("2026-05-31", 7, 400, 460))
+        self.assertIsNone(trends.averages(nights[-2:])["sleep"]["recent"])
+        self.assertEqual(trends.averages([]), {})
+        # A day with the watch in a drawer is not a day without walking.
+        moved = [self.day(ago, steps=9000, worn_minutes=700) for ago in (3, 2, 1)]
+        moved.append(self.day(0, steps=10, worn_minutes=30))
+        self.assertEqual(trends.averages(moved)["steps"]["recent"], 9000)
+
+    def test_stale(self):
+        nights = [self.night(0)]
+        self.assertIsNone(trends.stale(nights, self.END + timedelta(days=7)))
+        self.assertEqual(trends.stale(nights, self.END + timedelta(days=30)), 30)
+        self.assertIsNone(trends.stale([], self.END))
+
+    def test_sleep_advice(self):
+        found = self.advice([self.night(ago, 398) for ago in range(6)])
+        self.assertEqual(found["duration"][0], "watch")
+        self.assertIn("6 h 38", found["duration"][1])
+        self.assertIn("25 minutes earlier", found["duration"][1])
+        self.assertEqual(self.level([self.night(ago, 420) for ago in range(6)], "duration"), "good")
+        self.assertEqual(self.advice([self.night(0), self.night(1)])["sleep"][0], "info")
+        self.assertEqual(self.level([self.night(ago, awake=90) for ago in range(6)], "efficiency"), "watch")
+        self.assertEqual(self.advice([]), {})
+
+    def test_bedtimes_around_midnight(self):
+        self.assertEqual([trends.bedtime(self.night(0, start=s)) for s in ("23:50", "00:10")], [-10, 10])
+        around = ["23:50", "00:10"] * 3
+        self.assertEqual(self.level([self.night(i, start=s) for i, s in enumerate(around)], "regularity"), "good")
+        apart = ["21:30", "01:30"] * 3
+        self.assertEqual(self.level([self.night(i, start=s) for i, s in enumerate(apart)], "regularity"), "watch")
+
+    def test_minors_need_more_sleep(self):
+        path = self.dir / "U/0/S/PHYSDATA.BPB"
+        path.parent.mkdir(parents=True)
+        nights = [self.night(ago, 440) for ago in range(6)]
+        for year, age, level in ((2010, 15, "watch"), (1980, 45, "good")):
+            born = wire.message(1, [wire.uint(1, year), wire.uint(2, 6), wire.uint(3, 1)])
+            path.write_bytes(wire.serialize([wire.message(1, [born])]))
+            self.assertEqual(trends.age(self.dir, self.END), age)
+            self.assertEqual(self.level(nights, "duration"), level)
+
+    def test_recovery(self):
+        before = [self.night(ago, hr=50 + ago % 3, hrv=60 + ago % 5) for ago in range(7, 40)]
+        for hr, hrv, level in (
+            (51, 62, "good"),
+            (57, 45, "watch"),
+            (51, 45, "info"),
+            (57, 62, "info"),
+            (45, 90, "good"),
+        ):
+            with self.subTest(hr=hr, hrv=hrv):
+                week = [self.night(ago, hr=hr, hrv=hrv) for ago in range(7)]
+                self.assertEqual(self.level(week + before, "recovery"), level)
+        self.assertIn("5 of the 14", self.advice(week + before[:5])["recovery"][1])
+
+    def test_activity_advice(self):
+        def week(count, **values):
+            return [self.day(ago, worn_minutes=800, **values) for ago in range(count)]
+
+        found = self.advice(week(5, steps=5200, moderate_minutes=10, vigorous_minutes=5))
+        self.assertEqual((found["activity"][0], found["steps"][0]), ("watch", "watch"))
+        self.assertIn("100 active minutes", found["activity"][1])
+        self.assertIn("6,500", found["steps"][1])
+        found = self.advice(week(5, steps=9000, moderate_minutes=40, vigorous_minutes=0))
+        self.assertEqual((found["activity"][0], found["steps"][0]), ("good", "good"))
+        # Two days are not enough to say that somebody moves too little, but enough to see the goal reached.
+        self.assertEqual(self.advice(week(2, steps=900, moderate_minutes=1))["activity"][0], "info")
+        self.assertEqual(self.advice(week(2, steps=900, moderate_minutes=90))["activity"][0], "good")
+
+    def test_records(self):
+        folder = self.dir / "U/0/20260301/E/100000"
+        for name, content in session_files().items():
+            path = self.dir / name[1:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        # 3 m/s, then 5 m/s for 1200 m, then 3 m/s.
+        reached, total = [], 0
+        for i in range(700):
+            total += 5 if 200 <= i < 440 else 3
+            reached.append(total)
+        samples = [wire.message(1, [wire.uint(3, 1)]), packed(11, reached, "<f")]
+        (folder / "00/SAMPLES.GZB").write_bytes(wire.serialize(samples))
+        found = trends.records(self.dir, [self.day(0, steps=100), self.day(1, steps=300)], "en")
+        running = found["sports"]["Run & fun"]
+        self.assertEqual(running["best"]["distance"], {"value": 8.0, "id": "20260301-100000", "date": "2026-03-01"})
+        self.assertEqual(list(running["efforts"]), [1000])
+        self.assertAlmostEqual(running["efforts"][1000]["value"], 200, delta=1)
+        self.assertEqual(found["days"], {"steps": {"value": 300, "date": "2026-05-30"}})
+
+
+class BackupTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.root = self.dir / "data"
+        for name in ("AAA/DEVICE.BPB", "AAA/U/0/a.BPB", "BBB/U/0/b.BPB", "AAA/U/0/c.BPB.part", "notes/x.txt"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode() * 50)
+        settings.save_backup(settings.backup_dir(), settings.DEVICE, b"old", NOW)
+        self.file = self.dir / "backup.zip"
+
+    def test_round_trip(self):
+        self.assertEqual(backup.create(self.root, self.file), 4)
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in self.dir.glob("*.part")], [])
+        self.assertEqual(backup.check(self.file), 4)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.dir / "other")):
+            result = backup.restore(self.file, self.dir / "new")
+            self.assertEqual((result.added, result.unchanged, result.kept), (4, 0, 0))
+            self.assertEqual([p.read_bytes() for p in settings.backup_dir().iterdir()], [b"old"])
+        for name in ("AAA/DEVICE.BPB", "AAA/U/0/a.BPB", "BBB/U/0/b.BPB"):
+            self.assertEqual((self.dir / "new" / name).read_bytes(), (self.root / name).read_bytes())
+        self.assertFalse((self.dir / "new/notes").exists())
+
+    def test_nothing_is_replaced(self):
+        backup.create(self.root, self.file)
+        before = self.file.read_bytes()
+        with self.assertRaisesRegex(backup.BackupError, "exists"):
+            backup.create(self.root, self.file)
+        self.assertEqual(self.file.read_bytes(), before)
+        (self.root / "AAA/U/0/a.BPB").write_bytes(b"newer")
+        (self.root / "BBB/U/0/b.BPB").unlink()
+        result = backup.restore(self.file, self.root)
+        self.assertEqual((result.added, result.unchanged, result.kept), (1, 2, 1))
+        self.assertEqual((self.root / "AAA/U/0/a.BPB").read_bytes(), b"newer")
+
+    def test_nothing_to_save(self):
+        with self.assertRaises(backup.BackupError):
+            backup.create(self.dir / "empty", self.file)
+        self.assertFalse(self.file.exists())
+
+    def rewrite(self, change):
+        """Make a backup, then write it again after changing its files or manifest."""
+        self.file.unlink(missing_ok=True)
+        backup.create(self.root, self.file)
+        with zipfile.ZipFile(self.file) as z:
+            content = {name: z.read(name) for name in z.namelist()}
+        manifest = json.loads(content.pop(backup.MANIFEST))
+        change(content, manifest)
+        with zipfile.ZipFile(self.file, "w") as z:
+            for name, data_ in content.items():
+                z.writestr(name, data_)
+            z.writestr(backup.MANIFEST, json.dumps(manifest))
+
+    def test_damaged_or_hostile_files(self):
+        first = "devices/AAA/U/0/a.BPB"
+
+        def altered(files, manifest):
+            files[first] = files[first][::-1]
+
+        def missing(files, manifest):
+            del files[first]
+
+        def extra(files, manifest):
+            files["devices/AAA/U/0/z.BPB"] = b"x"
+
+        def newer(files, manifest):
+            manifest["format"] = 2
+
+        def renamed(name):
+            def change(files, manifest):
+                files[name], manifest["files"][name] = files.pop(first), manifest["files"].pop(first)
+
+            return change
+
+        outside = (
+            "../evil",
+            "/tmp/evil",
+            "devices/../../evil",
+            "devices/AAA/../../../evil",
+            "other/AAA/x",
+            "devices/x",
+        )
+        changes = [altered, missing, extra, newer, *map(renamed, [*outside, "settings/a/b", "devices/AAA//x"])]
+        for number, change in enumerate(changes):
+            with self.subTest(number):
+                self.rewrite(change)
+                with self.assertRaises(backup.BackupError):
+                    backup.restore(self.file, self.dir / "new")
+                self.assertFalse((self.dir / "new").exists())
+        for content in (b"", b"not a zip", self.file.read_bytes()[:-30]):
+            self.file.write_bytes(content)
+            with self.assertRaises(backup.BackupError):
+                backup.check(self.file)
+
+    def test_links_do_not_lead_outside(self):
+        backup.create(self.root, self.file)
+        (self.dir / "outside").mkdir()
+        (self.dir / "new/AAA").mkdir(parents=True)
+        (self.dir / "new/AAA/U").symlink_to(self.dir / "outside")
+        with self.assertRaises(backup.BackupError):
+            backup.restore(self.file, self.dir / "new")
+        self.assertEqual(list((self.dir / "outside").iterdir()), [])
 
 
 class WebTest(Base):
@@ -408,12 +691,37 @@ class WebTest(Base):
         self.assertIn(f'filename="{session_id}.gpx"', response.getheader("Content-Disposition"))
         self.assertIn(b"<gpx", body)
         self.assertEqual(self.request("GET", "/api/AAA/session/0-0")[0].status, 404)
+        overview = json.loads(self.request("GET", "/api/AAA/overview")[1])
+        self.assertEqual(overview["records"]["sports"]["Run & fun"]["count"], 1)
+        self.assertEqual(self.request("GET", "/api/AAA/night/2026-03-01")[0].status, 404)
+        self.assertEqual(self.request("GET", "/api/AAA/night/2026-99-99")[0].status, 400)
+
+    def test_backup(self):
+        self.assertEqual(self.request("GET", "/backup.zip", Cookie="")[0].status, 403)
+        self.post("/api/AAA/sync", {})
+        response, body = self.request("GET", "/backup.zip")
+        self.assertEqual((response.status, response.getheader("Content-Type")), (200, "application/zip"))
+        self.assertRegex(response.getheader("Content-Disposition"), r'filename="nanuk-sync-[\d-]+\.zip"')
+        lost = next((self.dir / "copy/AAA/U/0").rglob("TSESS.BPB"))
+        content = lost.read_bytes()
+        lost.unlink()
+        response, answer = self.request("POST", "/api/restore", body, **{"Content-Type": "application/zip"})
+        self.assertEqual((response.status, json.loads(answer)["added"]), (200, 1))
+        self.assertEqual(lost.read_bytes(), content)
+        for kind, sent, status in (
+            ("application/zip", b"no", 400),
+            ("text/plain", body, 415),
+            ("application/json", body, 415),
+        ):
+            with self.subTest(kind):
+                self.assertEqual(self.request("POST", "/api/restore", sent, **{"Content-Type": kind})[0].status, status)
 
     def test_devices_are_kept_apart(self):
         self.post("/api/AAA/sync", {})
         devices = json.loads(self.request("GET", "/api/devices")[1])
         self.assertEqual([(d["serial"], d["connected"]) for d in devices], [("AAA", True), ("BBB", False)])
         self.assertEqual(json.loads(self.request("GET", "/api/BBB/history")[1]), {"sessions": [], "days": []})
+        self.assertEqual(self.request("GET", "/api/BBB/overview")[0].status, 200)
         self.assertEqual(self.request("GET", "/api/BBB/settings")[0].status, 503)
         for path in ("/api/../history", "/api/%2e%2e/history", "/api/..%2fAAA/history", "/export/%2e%2e/1-1.gpx"):
             with self.subTest(path):

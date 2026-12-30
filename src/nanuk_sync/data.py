@@ -120,6 +120,15 @@ class Point:
 
 
 @dataclass
+class Zone:
+    """Time spent in a heart rate zone."""
+
+    low: int  # bpm
+    high: int
+    seconds: float
+
+
+@dataclass
 class Exercise:
     start: datetime
     duration: float
@@ -131,6 +140,7 @@ class Exercise:
     descent: float | None
     hr_avg: int | None
     hr_max: int | None
+    zones: list[Zone] = field(default_factory=list)
     points: list[Point] = field(default_factory=list)
 
 
@@ -146,6 +156,32 @@ class Session:
     name: str
     sport: str
     path: Path
+    zones: list[Zone] = field(default_factory=list)
+    ascent: float | None = None
+
+
+def _ascent(directory: Path) -> float | None:
+    return load(directory / "BASE.BPB").float(10)
+
+
+def _zones(directory: Path) -> list[Zone]:
+    found = []
+    for zone in load(directory / "ZONES.BPB").msgs(1):
+        limits = zone.msg(1)
+        found.append(Zone(limits.int(1, 0), limits.int(2, 0), seconds(zone.msg(2))))
+    return found
+
+
+def _add_zones(parts: list[list[Zone]]) -> list[Zone]:
+    """Add up the zones of a session's exercises; their limits may differ a little."""
+    total: list[Zone] = []
+    for zones in parts:
+        for i, zone in enumerate(zones):
+            if i < len(total):
+                total[i].seconds += zone.seconds
+            else:
+                total.append(zone)
+    return total
 
 
 def _sport_name(directory: Path, lang: str) -> tuple[int, str]:
@@ -182,6 +218,8 @@ def sessions(root: Path, lang: str = "en") -> list[Session]:
                 name=m.msg(11).str(1),
                 sport=" + ".join(sports),
                 path=directory,
+                zones=_add_zones([_zones(p) for p in parts]),
+                ascent=sum(climbs) if (climbs := [c for p in parts if (c := _ascent(p)) is not None]) else None,
             )
         )
     return sorted(found, key=lambda s: s.start)
@@ -247,11 +285,16 @@ def _points(directory: Path, start: datetime) -> list[Point]:
 
 
 def exercises(session: Session, lang: str = "en") -> list[Exercise]:
+    return exercises_in(session.path, lang)
+
+
+def exercises_in(path: Path, lang: str = "en") -> list[Exercise]:
     out = []
-    for directory in _exercise_dirs(session.path):
+    session_start = local_datetime(load(path / "TSESS.BPB").msg(1))
+    for directory in _exercise_dirs(path):
         base = load(directory / "BASE.BPB")
         heart = load(directory / "STATS.BPB").msg(1)
-        start = local_datetime(base.msg(1)) or session.start
+        start = local_datetime(base.msg(1)) or session_start
         sport_id, sport = _sport_name(directory, lang)
         out.append(
             Exercise(
@@ -265,6 +308,7 @@ def exercises(session: Session, lang: str = "en") -> list[Exercise]:
                 descent=base.float(11),
                 hr_avg=heart.int(2),
                 hr_max=heart.int(3),
+                zones=_zones(directory),
                 points=_points(directory, start),
             )
         )
@@ -277,6 +321,9 @@ class Day:
     steps: int | None = None
     distance: float | None = None
     calories: int | None = None
+    worn_minutes: int | None = None  # awake and on the wrist
+    moderate_minutes: int | None = None
+    vigorous_minutes: int | None = None
     sleep_start: str | None = None
     sleep_end: str | None = None
     sleep_minutes: int | None = None
@@ -308,6 +355,41 @@ def _add_sleep(day: Day, m: Msg) -> None:
     day.sleep_minutes = round((total - lengths[-2]) / 60)
 
 
+def night(root: Path, day: str) -> dict | None:
+    """The stages of one night: when each begins, in seconds after falling asleep."""
+    name = date.fromisoformat(day).strftime("%Y%m%d")
+    m = load(root / f"U/0/{name}/SLEEP/SLEEPRES.BPB")
+    start, end = local_datetime(m.msg(1)), local_datetime(m.msg(2))
+    if not start or not end or end <= start:
+        return None
+    phases = [
+        {"at": p.int(1, 0), "stage": STAGES[p.int(2)].removesuffix("_minutes")} for p in m.msgs(5) if p.int(2) in STAGES
+    ]
+    return {"start": start.isoformat(), "seconds": (end - start).total_seconds(), "phases": phases}
+
+
+def _add_activity(day: Day, directory: Path) -> None:
+    summary = load(directory / "DSUM/DSUM.BPB")
+    if 1 in summary:
+        day.steps = _positive(summary.int(2))
+        # The Loop counts steps but leaves the distance at zero.
+        day.distance = _positive(summary.float(8)) if summary.float(8) or not day.steps else None
+        day.calories = sum(max(0, summary.int(n, 0)) for n in (3, 4, 5))
+    if 7 in summary:
+        minutes = [round(seconds(summary.msg(7).msg(n)) / 60) for n in range(1, 9)]
+        day.worn_minutes = sum(minutes[2:])
+        day.moderate_minutes = minutes[4] + minutes[5]
+        day.vigorous_minutes = minutes[6] + minutes[7]
+    # A restart, for example after charging, can empty the summary of the day.
+    # The steps of each minute are still there.
+    counted = sum(sum(load(p).varints(5)) for p in directory.glob("ACT/ASAMPL*.BPB"))
+    if counted > (day.steps or 0) * 1.05 + 50:
+        day.steps = counted
+        day.distance = day.calories = None
+    if not day.steps and not day.worn_minutes:
+        day.steps = day.distance = None  # not worn, which is not the same as no steps
+
+
 def _positive(value):
     return value if value is not None and value >= 0 else None
 
@@ -320,12 +402,7 @@ def days(root: Path) -> list[Day]:
             day = Day(date(int(name[:4]), int(name[4:6]), int(name[6:])).isoformat())
         except ValueError:
             continue
-        summary = load(directory / "DSUM/DSUM.BPB")
-        if 1 in summary:
-            day.steps = _positive(summary.int(2))
-            # The Loop counts steps but leaves the distance at zero.
-            day.distance = _positive(summary.float(8)) if summary.float(8) or not day.steps else None
-            day.calories = sum(max(0, summary.int(n, 0)) for n in (3, 4, 5))
+        _add_activity(day, directory)
         _add_sleep(day, load(directory / "SLEEP/SLEEPRES.BPB"))
         night = load(directory / "NR/NR.BPB")
         if (night.int(8) or 0) > 0:
@@ -346,8 +423,12 @@ def devices(root: Path) -> dict[str, str]:
     return found
 
 
+def valid_serial(serial: str) -> bool:
+    return re.fullmatch(r"[\w-][\w .-]*", serial) is not None
+
+
 def device_dir(root: Path, serial: str) -> Path:
     """Each device has its own directory, so that their days do not mix."""
-    if not re.fullmatch(r"[\w-][\w .-]*", serial):
+    if not valid_serial(serial):
         raise ValueError(t("error.serial", serial=repr(serial)))
     return root / serial

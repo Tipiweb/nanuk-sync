@@ -13,7 +13,7 @@ import sys
 import tempfile
 from argparse import ArgumentParser
 from datetime import datetime, timedelta
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from pathlib import Path
 from unittest import mock
 
@@ -26,7 +26,8 @@ from nanuk_sync import cli, i18n, wire
 from nanuk_sync.device import Port
 from nanuk_sync.web import serve
 
-DAYS = 28
+DAYS = 200
+HEART_MAX = 185
 SPORTS = {
     1: {"en": "Running", "fr": "Course à pied"},
     2: {"en": "Cycling", "fr": "Cyclisme"},
@@ -40,7 +41,10 @@ def device(name):
 
 def activity(day, steps):
     fields = [wire.message(1, date(day.year, day.month, day.day)), wire.uint(2, steps), wire.uint(3, steps // 25)]
-    return wire.serialize([*fields, wire.uint(5, 1600), wire.float32(8, steps * 0.75)])
+    brisk, hard = steps // 250, max(0, steps - 9000) // 400
+    spent = [0, 460, 700, 280 - brisk - hard, brisk, 0, hard, 0]  # minutes, from not worn to vigorous
+    times = [wire.message(n, clock(m // 60, m % 60)) for n, m in enumerate(spent, 1)]
+    return wire.serialize([*fields, wire.uint(5, 1600), wire.message(7, times), wire.float32(8, steps * 0.75)])
 
 
 def sleep(rng, day):
@@ -90,6 +94,15 @@ def session(rng, start, sport, minutes, speed, heart):
     base = [wire.message(3, [wire.uint(1, sport)]), wire.float32(4, distance), wire.uint(5, calories)]
     base += [wire.float32(10, climb), wire.float32(11, climb)]
     samples = [wire.message(1, [wire.uint(3, 1)]), packed(2, hearts), packed(6, heights, "<f"), packed(9, speeds, "<f")]
+    samples.append(packed(11, list(accumulate(v / 3.6 for v in speeds)), "<f"))
+    limits = [HEART_MAX * n // 10 for n in range(5, 11)]
+    zones = []
+    for low, high in pairwise(limits):
+        spent = sum(low <= h < high for h in hearts)
+        times = clock(spent // 3600, spent // 60 % 60, spent % 60)
+        zones.append(
+            wire.message(1, [wire.message(1, [wire.uint(1, low), wire.uint(2, high)]), wire.message(2, times)])
+        )
     route = [packed(1, [i * 1000 for i in range(count)]), packed(2, latitude, "<d"), packed(3, longitude, "<d")]
     return {
         prefix + "TSESS.BPB": wire.serialize(
@@ -97,6 +110,7 @@ def session(rng, start, sport, minutes, speed, heart):
         ),
         prefix + "00/BASE.BPB": wire.serialize([wire.message(1, moment), wire.message(2, duration), *base]),
         prefix + "00/STATS.BPB": wire.serialize([wire.message(1, [wire.uint(2, average), wire.uint(3, highest)])]),
+        prefix + "00/ZONES.BPB": wire.serialize(zones),
         prefix + "00/SPORT.BPB": wire.serialize([wire.message(1, [wire.uint(1, sport)]), *names]),
         prefix + "00/SAMPLES.GZB": gzip.compress(wire.serialize(samples)),
         prefix + "00/ROUTE.GZB": gzip.compress(wire.serialize(route)),
@@ -110,14 +124,18 @@ def watch_files(rng, today):
         folder = f"/U/0/{day:%Y%m%d}"
         files[f"{folder}/DSUM/DSUM.BPB"] = activity(day, rng.randrange(4000, 15000))
         files[f"{folder}/SLEEP/SLEEPRES.BPB"] = sleep(rng, day)
-        beat = 60000 // rng.randrange(48, 56)
-        files[f"{folder}/NR/NR.BPB"] = wire.serialize([wire.uint(8, beat), wire.uint(9, rng.randrange(45, 75))])
+        # A slow change over the months, and a tired week at the end.
+        tired = 5 if ago < 7 else 0
+        beat = 60000 // round(rng.gauss(51 + 2 * math.sin(ago / 30) + tired, 1.5))
+        variability = round(rng.gauss(62 - 5 * math.sin(ago / 30) - 3 * tired, 5))
+        files[f"{folder}/NR/NR.BPB"] = wire.serialize([wire.uint(8, beat), wire.uint(9, variability)])
     plan = (
         (1, 1, 42, 10.8, 152),
         (4, 11, 95, 4.6, 118),
         (8, 2, 70, 24.5, 138),
         (11, 1, 30, 12.1, 164),
         (16, 1, 55, 10.2, 148),
+        *((ago, 1, rng.randrange(25, 65), rng.uniform(9.5, 12), rng.randrange(138, 162)) for ago in range(20, DAYS, 9)),
     )
     for ago, *details in plan:
         files |= session(rng, today.replace(hour=17, minute=5) - timedelta(days=ago), *details)

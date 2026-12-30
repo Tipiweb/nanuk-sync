@@ -70,6 +70,10 @@ def use(code: str) -> None:
     _language.set(code)
 
 
+def number(value: int) -> str:
+    return f"{value:,}".replace(",", t("thousands"))
+
+
 def t(key: str, /, **values) -> str:
     """Return a text. With several plural forms, the value named n chooses one."""
     code = language()

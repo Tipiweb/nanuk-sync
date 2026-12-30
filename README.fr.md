@@ -6,12 +6,19 @@ Votre montre Polar en USB, sous Linux, sans compte Polar et sans cloud. Nanuk, c
 
 - copier les séances, le sommeil, l'activité et la récupération depuis la montre
 - les consulter dans une petite application web qui tourne sur votre ordinateur, ou dans le terminal
+- suivre sur des semaines ou des mois le sommeil, la fréquence et la variabilité cardiaques la nuit, l'activité et les
+  zones cardiaques
+- recevoir des conseils sur le sommeil, la récupération et l'activité, avec
+  [leurs règles et leurs sources](docs/advice.md) (en anglais)
+- tout garder dans un seul fichier de sauvegarde vérifié
 - exporter les séances en GPX ou TCX, et les journées en CSV
 - régler l'heure, l'alarme, le mode ne pas déranger, les unités, le poids et plus encore
 
 En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépendance.
 
 ![Une séance dans l'application web : tracé, fréquence cardiaque et altitude](docs/images/session.jpg)
+
+![Le sommeil dans l'application web : phases de la nuit, couchers et fréquence cardiaque](docs/images/sleep.jpg)
 
 *Données inventées, tirées de la [démo](CONTRIBUTING.md#try-it-without-a-watch).*
 
@@ -39,6 +46,9 @@ nanuk sync                      # copie les nouvelles données, corrige l'heure 
 nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
+nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
+nanuk records
+nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
 nanuk settings                  # affiche les réglages et leurs valeurs possibles
 nanuk set alarm.time=06:30 alarm.mode=weekdays
 ```
@@ -61,6 +71,13 @@ nanuk restore ~/.local/state/nanuk-sync/backups/<fichier>
 ```
 
 Si vous utilisez aussi Polar Flow, sa prochaine synchronisation peut remplacer ces réglages par les siens.
+
+### Sauvegardes
+
+`nanuk backup` écrit un fichier zip avec les données de tous vos appareils et vos anciens réglages, puis le relit pour
+le vérifier. `nanuk verify FICHIER` le vérifie plus tard, et `nanuk import FICHIER` le récupère : il ajoute les fichiers
+manquants et ne remplace jamais un fichier existant. L'application web fait la même chose dans *Réglages*. Les
+sauvegardes ne sont pas chiffrées : gardez-les en lieu sûr.
 
 ### Vie privée
 

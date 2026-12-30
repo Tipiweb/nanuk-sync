@@ -54,10 +54,11 @@ updates its physical profile by itself, for example the maximum heart rate when 
 | `/U/0/S/UDEVSET.BPB` | device settings |
 | `/U/0/S/PREFS.BPB` | units and formats |
 | `/U/0/S/PHYSDATA.BPB` | weight, height, heart rate limits |
-| `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance and calories |
+| `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance, calories, and time at each intensity; can start again from zero after a restart |
+| `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute, one file for each start of the watch |
 | `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases |
 | `/U/0/<day>/NR/NR.BPB` | overnight recovery |
 | `/U/0/<day>/E/<time>/TSESS.BPB` | summary of a session |
-| `/U/0/<day>/E/<time>/00/` | one exercise: `BASE`, `SPORT`, `STATS`, `LAPS`, `SAMPLES` and `ROUTE` |
+| `/U/0/<day>/E/<time>/00/` | one exercise: `BASE`, `SPORT`, `STATS`, `ZONES`, `LAPS`, `SAMPLES` and `ROUTE` |
 
 `.GZB` files are the same messages compressed with gzip. The Grit X Pro refuses to create files (status 106).
