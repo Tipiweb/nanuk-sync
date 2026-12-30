@@ -246,14 +246,23 @@ def save_backup(directory: Path, file: str, content: bytes, now: datetime) -> Pa
 
 
 def write_checked(watch: Watch, file: str, content: bytes, previous: bytes) -> None:
-    """Write a file, read it back, and put the previous one back if it differs."""
+    """Write a file, read it back, and put the previous one back if it differs or cannot be read."""
     if file not in LAST_MODIFIED:
         raise DeviceError(t("error.write_refused", file=file))
     watch.write(file, content)
-    if watch.read(file) == content:
+    try:
+        same = watch.read(file) == content
+    except DeviceError:
+        same = None  # the watch stopped answering: whether it stored the write is unknown
+    if same:
         return
-    watch.write(file, previous)
-    restored = watch.read(file) == previous
+    try:
+        watch.write(file, previous)
+        restored = watch.read(file) == previous
+    except DeviceError:
+        restored = None
+    if restored is None:
+        raise DeviceError(t("error.write_unknown", file=file))
     raise DeviceError(t("error.write_restored" if restored else "error.write_failed", file=file))
 
 
@@ -283,9 +292,17 @@ def change(
             planned.append((file, old, apply(file, old, effective, now)))
     if not planned or not confirm(done):
         return []
+    written = []
     for file, old, new in planned:
         save_backup(backups or backup_dir(), file, old, now)
-        write_checked(watch, file, new, old)
+        try:
+            write_checked(watch, file, new, old)
+        except DeviceError as error:
+            if written:
+                keys = ", ".join(c.key for c in written)
+                raise DeviceError(t("error.partial_change", keys=keys, reason=error)) from error
+            raise
+        written += [c for c in done if SETTINGS[c.key].file == file]
     return done
 
 

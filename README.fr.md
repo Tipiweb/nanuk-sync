@@ -9,6 +9,7 @@ inuktitut.
 - les consulter dans une petite application web qui tourne sur votre ordinateur, ou dans le terminal
 - suivre sur des semaines ou des mois le sommeil, la fréquence et la variabilité cardiaques la nuit, l'activité et les
   zones cardiaques
+- résumer une semaine ou un mois calendaire à côté du précédent, dans le terminal ou sur une page imprimable
 - recevoir des conseils sur le sommeil, la récupération et l'activité, avec
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
 - tout garder dans un seul fichier de sauvegarde vérifié
@@ -58,11 +59,13 @@ Aucune règle udev à installer sur un Mac. La version macOS n'a pas encore ét�
 ```sh
 nanuk web                       # ouvre l'application web
 nanuk sync                      # copie les nouvelles données, corrige l'heure si besoin
+nanuk auto                      # copie tout seul, chaque fois que la montre est branchée
 nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
 nanuk records
+nanuk report              # résume la semaine à côté de la précédente (--month pour le mois)
 nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
 nanuk start-date 2026-12-31     # ignore les jours avant cette date (rien n'est supprimé)
 nanuk settings                  # affiche les réglages et leurs valeurs possibles
@@ -81,6 +84,14 @@ ajoutez `--device SÉRIE` avant la commande. Une date de début (`nanuk start-da
 pour l'enlever, aussi dans l'application web sous *Réglages*) masque et ignore les jours qui la précèdent, utile pour une
 montre qui a eu un précédent propriétaire : rien n'est jamais supprimé, ni sur la montre ni sur l'ordinateur, et une
 sauvegarde contient toujours tout.
+
+### Copie automatique
+
+`nanuk auto` tourne jusqu'à Ctrl+C et copie chaque montre une fois quand elle est branchée, puis de nouveau après
+six heures ; une montre occupée ou débranchée est réessayée plus tard, et une notification de bureau termine une
+copie quand c'est simple. `nanuk auto --install` la lance à l'ouverture de session, et `nanuk auto --uninstall`
+enlève cela. Pendant que la copie automatique tourne, l'application web ne peut pas utiliser la montre, et
+réciproquement : un port est ouvert de façon exclusive.
 
 ### Changer des réglages
 

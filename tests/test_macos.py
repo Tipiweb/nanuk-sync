@@ -277,6 +277,9 @@ class FakeCF:
 class FakeIOKit:
     """The IOKit functions macos.py uses, bridged to a FakeLoop on a pty.
 
+    IOHIDManagerScheduleWithRunLoop is left out on purpose: the real process
+    crashes when a scheduled manager is released.
+
     Output reports are written to the terminal as they are, byte 0 being the
     report id; input reports are read from it and handed to the registered
     callback when the run loop runs, id included.
@@ -298,15 +301,13 @@ class FakeIOKit:
         self.matching = None
         self.matching_set = False
         self.manager_opened = False
+        self.opened = False
 
     def IOHIDManagerCreate(self, allocator, options):
         return 1
 
     def IOHIDManagerSetDeviceMatching(self, manager, matching):
         self.matching, self.matching_set = matching, True
-
-    def IOHIDManagerScheduleWithRunLoop(self, manager, run_loop, mode):
-        pass
 
     def IOHIDManagerCopyDevices(self, manager):
         # The real manager returns nothing until SetDeviceMatching was called.
@@ -321,9 +322,13 @@ class FakeIOKit:
         return self.properties.get(key)
 
     def IOHIDDeviceOpen(self, ref, options):
+        if options & 1 and self.opened:
+            return 0xE00002C7  # kIOReturnExclusiveAccess
+        self.opened = True
         return 0
 
     def IOHIDDeviceClose(self, ref, options):
+        self.opened = False
         self.callback = None
         return 0
 
@@ -446,6 +451,12 @@ class HidTest(FakeFrameworksTest):
     def test_unknown_port(self):
         with self.assertRaises(DeviceError):
             macos.open_link("0x9999", True, 1)
+
+    def test_a_second_open_is_refused(self):
+        # kIOHIDOptionsTypeSeizeDevice: the device is opened exclusively.
+        self.open_link()
+        with self.assertRaises(DeviceError):
+            self.open_link()
 
     def test_timeout(self):
         link = self.open_link(timeout=0.2)

@@ -97,6 +97,7 @@ svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nu
 .point { fill: var(--s1); stroke: var(--surface); stroke-width: 1.5; opacity: .55; }
 .z1 { fill: var(--z1); } .z2 { fill: var(--z2); } .z3 { fill: var(--z3); } .z4 { fill: var(--z4); } .z5 { fill: var(--z5); }
 .f0 { fill: var(--axis); } .f1 { fill: var(--s1); } .f2 { fill: var(--s2); } .f3 { fill: var(--s3); }
+.before { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
 .hit { fill: transparent; }
 .hit:focus-visible, .hit:hover { fill: var(--grid); fill-opacity: .5; outline: none; }
 .pick { cursor: pointer; }
@@ -115,3 +116,26 @@ input, select { font: inherit; color: var(--ink); background: var(--page); borde
 input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }
+
+/* The report on paper: light, without the controls, on one or two A4 pages.
+   The variables are overridden with their light values, so that the chart fills
+   (.f0-.f3, .z1-.z5), the lines and the SVG text stay readable on paper even
+   when the app is in dark mode. */
+@media print {
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11, 11, 11, .1);
+    --s1: #257de0; --s2: #f47230; --s3: #00b894;
+    --z1: #84b9f3; --z2: #519ced; --z3: #257de0; --z4: #1b64be; --z5: #0f4a96;
+    --accent: #2370cd; --on-accent: #ffffff; --bad: #dc3c3d;
+  }
+  @page { size: A4; margin: 12mm; }
+  body { max-width: none; padding: 0; background: #fff; color: #000; font-size: 11pt; }
+  header, nav, footer, #message, #tooltip, .no-print { display: none !important; }
+  button, .button, select, input { display: none !important; }
+  h2 { font-size: 14pt; }
+  .card { break-inside: avoid; page-break-inside: avoid; border-color: #ccc; padding: 10px; margin-bottom: 10px; }
+  .tiles dd { font-size: 16pt; }
+  a { color: #000; text-decoration: none; }
+}

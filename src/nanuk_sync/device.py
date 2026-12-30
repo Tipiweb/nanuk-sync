@@ -376,12 +376,15 @@ class Watch:
     def listdir(self, path: str) -> list[Entry]:
         if not path.endswith("/"):
             path += "/"
-        entries = []
-        for field in wire.parse(self.read(path)):
-            if field.number != 1 or field.wire != wire.BYTES:
-                continue
-            values = {f.number: f.value for f in wire.parse(field.value)}
-            entries.append(Entry(values[1].decode(), values.get(2, 0)))
+        try:
+            entries = []
+            for field in wire.parse(self.read(path)):
+                if field.number != 1 or field.wire != wire.BYTES:
+                    continue
+                values = {f.number: f.value for f in wire.parse(field.value)}
+                entries.append(Entry(values[1].decode(), values.get(2, 0)))
+        except (wire.WireError, KeyError, AttributeError, UnicodeDecodeError):
+            raise DeviceError(t("error.protocol", detail=f"listing of {path}")) from None
         return entries
 
     def battery(self) -> int | None:
@@ -389,8 +392,11 @@ class Watch:
 
     def disk(self) -> tuple[int, int]:
         """Return (free, total) bytes."""
-        m = Msg(self.query(QUERY_GET_DISK_SPACE))
-        return m.int(1) * m.int(3), m.int(1) * m.int(2)
+        try:
+            m = Msg(self.query(QUERY_GET_DISK_SPACE))
+            return m.int(1) * m.int(3), m.int(1) * m.int(2)
+        except (wire.WireError, TypeError):
+            raise DeviceError(t("error.protocol", detail="disk space")) from None
 
     def clock(self) -> datetime:
         return self._parse_clock(self.query(QUERY_GET_LOCAL_TIME))
@@ -398,12 +404,15 @@ class Watch:
     @staticmethod
     def _parse_clock(raw: bytes) -> datetime:
         # Same layout as PbLocalDateTime, except that the offset is field 3.
-        m = Msg(raw)
-        day, clock = m.msg(1), m.msg(2)
-        return datetime(
-            day.int(1), day.int(2), day.int(3), clock.int(1, 0), clock.int(2, 0), clock.int(3, 0),
-            tzinfo=timezone(timedelta(minutes=m.int(3, 0))),
-        )  # fmt: skip
+        try:
+            m = Msg(raw)
+            day, clock = m.msg(1), m.msg(2)
+            return datetime(
+                day.int(1), day.int(2), day.int(3), clock.int(1, 0), clock.int(2, 0), clock.int(3, 0),
+                tzinfo=timezone(timedelta(minutes=m.int(3, 0))),
+            )  # fmt: skip
+        except (wire.WireError, TypeError, ValueError):
+            raise DeviceError(t("error.protocol", detail="clock")) from None
 
     def set_clock(self, now: datetime) -> None:
         """Set the watch to a timezone-aware time."""

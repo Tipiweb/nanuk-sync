@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import zipfile
 import zlib
@@ -26,6 +27,7 @@ FORMAT = 1
 DEVICES, SETTINGS = "devices", "settings"  # top directories of a backup
 CHUNK = 1 << 20
 MANIFEST_MAX = 64 << 20
+ENTRY_MAX = 256 << 20  # bytes; a watch file is far smaller
 
 
 class BackupError(ValueError):
@@ -122,6 +124,8 @@ def _opened(source: Path):
             if sorted(names) != sorted(files) or not all(map(_safe, names)):
                 raise BackupError(t("error.damaged_backup", file=source.name))
             for name, entry in files.items():
+                if entry["size"] > ENTRY_MAX:
+                    raise BackupError(t("error.too_large"))
                 if z.getinfo(name).file_size != entry["size"] or not re.fullmatch("[0-9a-f]{64}", entry["sha256"]):
                     raise BackupError(t("error.damaged_backup", file=name))
             yield z, files
@@ -147,12 +151,29 @@ def check(source: Path) -> int:
         return len(files)
 
 
+def _free_space(path: Path) -> int:
+    """The free bytes of the filesystem that would hold path."""
+    while not path.exists():
+        path = path.parent
+    return shutil.disk_usage(path).free
+
+
 def restore(source: Path, root: Path) -> Restored:
     """Add the files that are missing here. Existing files are never replaced."""
     check(source)  # all of it, before writing anything
     result = Restored()
     tops = {DEVICES: root, SETTINGS: settings.backup_dir()}
     with _opened(source) as (z, files):
+        # Refuse before writing anything when the disk cannot hold what is missing.
+        destined: dict[Path, int] = {}
+        for name, entry in files.items():
+            top, _, rest = name.partition("/")
+            if not (tops[top] / rest).exists():
+                destined[tops[top]] = destined.get(tops[top], 0) + entry["size"]
+        for base, size in destined.items():
+            free = _free_space(base)
+            if size > free:
+                raise BackupError(t("error.no_space", needed=size, free=free))
         for name, entry in files.items():
             top, _, rest = name.partition("/")
             base = tops[top]
@@ -167,8 +188,10 @@ def restore(source: Path, root: Path) -> Restored:
                 continue
             base.mkdir(parents=True, exist_ok=True, mode=0o700)
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            partial = target.with_name(target.name + ".part")
-            partial.write_bytes(content)
-            partial.replace(target)
+            # A unique partial name: another process may be restoring at the same time.
+            handle, partial = tempfile.mkstemp(prefix=target.name + ".", suffix=".part", dir=target.parent)
+            with os.fdopen(handle, "wb") as f:
+                f.write(content)
+            Path(partial).replace(target)
             result.added += 1
     return result

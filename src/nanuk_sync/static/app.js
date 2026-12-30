@@ -23,7 +23,7 @@ const hours = m => m == null ? "–" : `${Math.floor(m / 60)} h ${pad(m % 60)}`;
 const wall = iso => new Date(iso.slice(0, 19) + "Z");
 const day = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", timeZone: "UTC" });
 const fullDay = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const hhmm = m => `${pad(Math.floor((m + 1440) % 1440 / 60))}:${pad(Math.round(m + 1440) % 60)}`;
+const hhmm = m => { const r = ((Math.round(m) % 1440) + 1440) % 1440; return `${pad(Math.floor(r / 60))}:${pad(r % 60)}`; };
 const time = iso => wall(iso).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 function gap(s) {
   s = Math.abs(s);
@@ -200,6 +200,7 @@ function legend(card, entries) {
     const item = add(box, "span"), icon = svg(item, "svg", { viewBox: "0 0 10 10", "aria-hidden": "true" });
     if (shape === "rect") svg(icon, "rect", { width: 10, height: 10, rx: 2, class: fill });
     if (shape === "dot") svg(icon, "circle", { cx: 5, cy: 5, r: 4, class: fill });
+    if (shape === "mark") svg(icon, "rect", { y: 2.5, width: 10, height: 5, rx: 1.5, class: fill });
     if (shape === "line") svg(icon, "path", { d: "M0 5H10", class: fill });
     item.append(name);
   }
@@ -235,9 +236,14 @@ function slotChart(parent, title, list, { marks, y, H = 220, format, entries, ro
   draw(root, (i, width) => left + slot * i + (slot - width) / 2, slot);
 }
 
-/** One bar, or stacked bars, for each day, week or month. A series has a name, a fill, a value(slot) and a show(slot). */
-function bars(parent, title, list, series, H = 220) {
-  const total = s => series.reduce((sum, x) => sum + (x.value(s) ?? 0), 0);
+/** One bar, or stacked bars, for each day, week or month. A series has a name, a fill, a value(slot) and a show(slot).
+ *  With overlay, the first series is drawn as a short mark over the bars of the second:
+ *  a comparison of two periods, not a stack that adds them up. */
+function bars(parent, title, list, series, H = 220, overlay = false) {
+  const over = overlay && series.length > 1;
+  const total = over
+    ? s => Math.max(...series.map(x => x.value(s) ?? 0))
+    : s => series.reduce((sum, x) => sum + (x.value(s) ?? 0), 0);
   const marks = ticks(0, Math.max(1, ...list.map(total))), y = v => H - 24 - v / marks.at(-1) * (H - 34);
   slotChart(parent, title, list, {
     marks, y, H, entries: series.length > 1 ? series : null,
@@ -245,7 +251,20 @@ function bars(parent, title, list, series, H = 220) {
     draw(root, at, slot) {
       const width = Math.min(24, slot - 4);
       list.forEach((s, i) => {
-        const x = at(i, width), present = series.filter(c => c.value(s) > 0);
+        const x = at(i, width);
+        if (over) {
+          const bar = series[1], mark = series[0], v = bar.value(s), m = mark.value(s);
+          if (v > 0) {
+            const top = y(v), bottom = y(0), r = Math.max(0, Math.min(4, width / 2, bottom - top));
+            if (bottom > top) svg(root, "path", {
+              class: bar.fill, "pointer-events": "none",
+              d: `M${x} ${bottom}V${top + r}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}V${bottom}z`,
+            });
+          }
+          if (m > 0) svg(root, "rect", { x: x - 2, y: y(m) - 2.5, width: width + 4, height: 5, rx: 1.5, class: mark.fill, "pointer-events": "none" });
+          return;
+        }
+        const present = series.filter(c => c.value(s) > 0);
         let base = 0;
         present.forEach((c, n) => {
           const top = y(base + c.value(s)), bottom = y(base) - (n ? 2 : 0), r = n === present.length - 1 ? Math.max(0, Math.min(4, width / 2, bottom - top)) : 0;
@@ -568,6 +587,170 @@ async function showSession(view, s) {
   }
 }
 
+// -- report ----------------------------------------------------------------
+
+let reportPeriod = "week", reportStart = null;
+
+// The first day of the week (Monday) or month of a date, and that period one step earlier or later.
+function periodStart(isoDate, period) {
+  const d = utc(isoDate);
+  if (period === "week") d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  else d.setUTCDate(1);
+  return iso(d);
+}
+function shiftPeriod(isoDate, period, dir) {
+  const d = utc(isoDate);
+  if (period === "week") d.setUTCDate(d.getUTCDate() + 7 * dir);
+  else d.setUTCMonth(d.getUTCMonth() + dir);
+  return iso(d);
+}
+
+function recordLabel(r) {
+  const sport = r.sport ? ` (${r.sport})` : "";
+  if (r.kind === "steps") return [t("web.most_steps"), v => number(v)];
+  if (r.kind === "sleep") return [t("web.longest_night"), v => hours(v)];
+  if (r.kind === "distance") return [t("web.longest_distance") + sport, v => `${number(v / 1000, 2)} km`];
+  if (r.kind === "duration") return [t("web.longest_duration") + sport, v => clock(v)];
+  if (r.kind === "ascent") return [t("web.highest_ascent") + sport, v => `${number(v)} m`];
+  return [t("web.fastest", { distance: `${number(r.meters / 1000, r.meters % 1000 ? 1 : 0)} km` }) + sport, v => clock(v)];
+}
+
+// A signed difference: "+16 min", "-2 bpm", "0 min". A bedtime says earlier or later instead.
+const signed = (v, unit = "") => {
+  const r = Math.round(v), text = r > 0 ? `+${r}` : `${r}`;
+  return unit ? `${text} ${unit}` : text;
+};
+const signedKm = d => (d > 0 ? `+${number(d / 1000, 2)} km` : `${number(d / 1000, 2)} km`);
+const bedtimeDiff = d => {
+  const r = Math.round(d);
+  if (r === 0) return "0 min";
+  return `${Math.abs(r)} min ${t(r > 0 ? "web.report.later" : "web.report.earlier")}`;
+};
+
+async function showReport(view) {
+  if (!serial) return empty(view, "web.empty");
+  const mine = request;
+  const query = new URLSearchParams({ period: reportPeriod });
+  if (reportStart) query.set("start", reportStart);
+  let found;
+  try { found = await api(`${base()}/report?${query}`); } catch (e) { return say(e.message, true); }
+  if (mine !== request) return;
+  reportStart = found.start;
+
+  const row = add(view, "div", { className: "row filter no-print" });
+  const list = add(add(row, "label", {}, t("web.period") + " "), "select", { "aria-label": t("web.period") });
+  for (const [value, key] of [["week", "web.report.week"], ["month", "web.report.month"]])
+    add(list, "option", { value, textContent: t(key) });
+  list.value = reportPeriod;
+  list.onchange = () => { reportPeriod = list.value; reportStart = null; select("report"); };
+  const today = iso(new Date()), thisPeriod = periodStart(today, reportPeriod), nextStart = shiftPeriod(found.start, reportPeriod, 1);
+  const previous = add(row, "button", {
+    textContent: "←",
+    disabled: !found.data_start || found.start <= found.data_start,
+    onclick: () => { reportStart = shiftPeriod(found.start, reportPeriod, -1); select("report"); },
+  });
+  previous.setAttribute("aria-label", t("web.report.previous"));
+  previous.title = t("web.report.previous");
+  const following = add(row, "button", {
+    textContent: "→",
+    disabled: (!found.data_end || nextStart > found.data_end) && nextStart > thisPeriod,
+    onclick: () => { reportStart = nextStart; select("report"); },
+  });
+  following.setAttribute("aria-label", t("web.report.next"));
+  following.title = t("web.report.next");
+  add(row, "button", { textContent: t("web.report.print"), onclick: () => window.print() });
+
+  const title = reportPeriod === "week"
+    ? `${t("web.report.week")} ${day(found.start)} – ${fullDay(found.end)}`
+    : utc(found.start).toLocaleDateString(lang, { month: "long", year: "numeric", timeZone: "UTC" });
+  add(view, "h2", { textContent: title });
+  if (found.partial && found.previous_days)
+    add(view, "p", { className: "notice", textContent: t("web.report.partial", { n: found.previous_days }) });
+
+  // The value, the previous one and the difference of one figure, as a tile note.
+  // The difference arrives computed from the values rounded as they are displayed.
+  const note = (m, fmt, dfmt, count) => {
+    const parts = [];
+    if (m.previous != null) parts.push(t("web.report.before", { value: fmt(m.previous) }));
+    if (m.difference != null) parts.push(dfmt(m.difference));
+    else if (m.value != null && m.previous != null) parts.push(t("web.report.few"));
+    if (count != null) parts.push(t("web.report.days", { n: count, of: found.days }));
+    return parts.join(" · ");
+  };
+
+  const shown = [
+    ["sleep", "web.sleep_average", v => hours(Math.round(v)), d => signed(d, "min")],
+    ["bedtime", "web.report.bedtime", v => hhmm(Math.round(v)), bedtimeDiff],
+    ["night_hr", "web.night_hr", v => `${number(v)} bpm`, d => signed(d, "bpm")],
+    ["night_hrv", "web.hrv", v => `${number(v)} ms`, d => signed(d, "ms")],
+    ["steps", "web.steps_average", v => number(Math.round(v)), d => signed(d)],
+    ["active", "web.active_average", v => number(Math.round(v)), d => signed(d, "min")],
+  ].filter(([name]) => found.metrics[name]?.value != null);
+  if (shown.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.report.figures") });
+    const tiles = add(card, "dl", { className: "tiles" });
+    for (const [name, label, fmt, dfmt] of shown) {
+      const m = found.metrics[name];
+      tile(tiles, bare(t(label)), fmt(m.value), note(m, fmt, dfmt, m.count));
+    }
+  }
+
+  // The days of the period next to the same days of the previous one: this period as
+  // bars, the previous one as a short mark over each bar. Sleep is drawn in hours.
+  const byDate = new Map(history.days.map(d => [d.date, d]));
+  const chart = (title, value, show) => {
+    const first = utc(found.start), before = utc(found.previous_start);
+    const count = Math.round((utc(found.end) - first) / 864e5) + 1;
+    const days = [];
+    for (let i = 0; i < count; i++) {
+      const cur = iso(new Date(+first + i * 864e5)), prev = iso(new Date(+before + i * 864e5));
+      const now = byDate.get(cur), old = prev < found.start ? byDate.get(prev) : null;
+      days.push({ date: cur, items: [now, old].filter(Boolean), cur: now, prev: old });
+    }
+    const known = d => d && value(d) != null;
+    if (!days.some(s => known(s.cur) || known(s.prev))) return;
+    const series = [
+      { name: t("web.report.previous"), fill: "before", shape: "mark", value: s => (known(s.prev) ? value(s.prev) : 0), show: s => (known(s.prev) ? show(value(s.prev)) : "–") },
+      { name: t("web.report.current"), fill: "f1", value: s => (known(s.cur) ? value(s.cur) : 0), show: s => (known(s.cur) ? show(value(s.cur)) : "–") },
+    ];
+    const saved = range;
+    range = "days"; // daily bars, whatever period the other tabs show
+    try { bars(view, title, days, series, 150, true); } finally { range = saved; }
+  };
+  chart(t("web.steps"), d => d.steps, v => number(v));
+  chart(t("web.sleep"), d => (d.sleep_minutes == null ? null : d.sleep_minutes / 60), v => hours(Math.round(v * 60)));
+
+  const sports = Object.entries(found.training);
+  if (sports.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.report.training") });
+    for (const [sport, e] of sports) {
+      add(card, "h4", { textContent: sport });
+      const tiles = add(card, "dl", { className: "tiles" });
+      // Totals are exact counts: the difference is always shown, and 0 rather than "–".
+      tile(tiles, t("web.sessions"), number(e.count.value), note(e.count, v => number(v), d => signed(d), null));
+      tile(tiles, t("web.duration"), clock(e.duration.value), note(e.duration, v => clock(v), d => signed(d / 60, "min"), null));
+      tile(tiles, t("web.distance"), `${number(e.distance.value / 1000, 2)} km`,
+        note(e.distance, v => `${number(v / 1000, 2)} km`, signedKm, null));
+      add(card, "p", { className: "muted small", textContent: t("web.report.days", { n: e.days, of: found.days }) });
+    }
+  }
+
+  if (found.records.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.report.records") });
+    const tiles = add(card, "dl", { className: "tiles" });
+    for (const r of found.records) {
+      const [label, fmt] = recordLabel(r);
+      tile(tiles, label, fmt(r.value), `${fullDay(r.date)} · ${t("web.report.before", { value: fmt(r.previous) })}`);
+    }
+  }
+
+  if (!shown.length && !sports.length && !found.records.length)
+    add(view, "p", { className: "muted", textContent: t("web.report.no_data") });
+}
+
 function showBackup(view) {
   const card = add(view, "section", { className: "card" });
   add(card, "h3", { textContent: t("web.backups") });
@@ -699,7 +882,7 @@ async function open(show) {
   $("view").replaceChildren();
   try { await show(); } catch (e) { say(e.message, true); }
 }
-const TABS = { overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions, settings: showSettings };
+const TABS = { overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions, report: showReport, settings: showSettings };
 function mark(tab) {
   current = tab;
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
@@ -743,9 +926,9 @@ $("sync").onclick = async () => {
   busy = $("sync").disabled = $("device").disabled = true;
   $("sync").textContent = t("web.syncing");
   try {
-    const { copied, drift } = await api(`${base()}/sync`, {});
+    const { copied, drift, zone } = await api(`${base()}/sync`, {});
     await reload();
-    const fixed = Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
+    const fixed = zone ? t("web.zone_fixed") : Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
     say(t("web.synced", { n: copied }) + " " + fixed);
   } catch (e) { say(e.message, true); }
   busy = $("device").disabled = false;

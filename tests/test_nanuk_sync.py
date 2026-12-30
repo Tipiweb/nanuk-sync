@@ -2,6 +2,8 @@ import http.client
 import json
 import os
 import re
+import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -10,7 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -22,7 +24,7 @@ import nanuk_sync
 from nanuk_sync import backup, cli, data, device, export, i18n, settings, trends, wire
 from nanuk_sync.device import DeviceError, Port, StatusError, Watch
 from nanuk_sync.sync import pull
-from nanuk_sync.web import App, make_server
+from nanuk_sync.web import App, Handler, make_server
 
 NOW = datetime(2026, 5, 4, 12, 30, tzinfo=timezone(timedelta(hours=2)))
 
@@ -166,6 +168,29 @@ class DeviceTest(Base):
         cli.fix_clock(watch)
         self.assertEqual(self.fake.queries.count(3), 1)
 
+    def test_a_strange_answer_is_a_device_error(self):
+        watch = self.connect()
+        with mock.patch.object(watch, "query", return_value=b"\x08"):
+            with self.assertRaises(DeviceError):
+                watch.clock()
+            with self.assertRaises(DeviceError):
+                watch.disk()
+        with mock.patch.object(watch, "read", return_value=b"\x08"), self.assertRaises(DeviceError):
+            watch.listdir("/")
+
+    def test_fix_clock_reports_real_drift_and_the_zone(self):
+        watch = self.connect()
+        now = datetime(2026, 5, 4, 12, 0, tzinfo=timezone(timedelta(hours=2)))
+        # the watch holds the same instant, but in UTC: only the zone differs
+        watch.set_clock(now.astimezone(UTC))
+        drift, zone_only = cli.fix_clock(watch, now)
+        self.assertEqual((drift, zone_only), (0, True))
+        self.assertEqual(watch.clock().utcoffset(), timedelta(hours=2))
+        # one hour late in real time, in another zone: the drift is real time
+        watch.set_clock((now - timedelta(hours=1)).astimezone(UTC))
+        drift, zone_only = cli.fix_clock(watch, now)
+        self.assertEqual((drift, zone_only), (-3600, False))
+
     def test_no_answer(self):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
@@ -280,6 +305,31 @@ class SettingsTest(Base):
             settings.change(watch, {"alarm.mode": "off"}, now=NOW)
         self.assertEqual(self.fake.files[settings.DEVICE], before)
 
+    def test_a_disconnect_after_the_write_leaves_the_result_unknown(self):
+        watch = self.connect()
+        before = self.fake.files[settings.DEVICE]
+        self.fake.disconnect_on_put = 1
+        with self.assertRaisesRegex(DeviceError, "unknown"):
+            settings.change(watch, {"alarm.mode": "off"}, now=NOW)
+        # the watch stored the new content and then disappeared
+        self.assertNotEqual(self.fake.files[settings.DEVICE], before)
+
+    def test_a_read_back_that_fails_puts_the_previous_value_back(self):
+        watch = self.connect()
+        before = self.fake.files[settings.DEVICE]
+        self.fake.deaf_after_put = True
+        with self.assertRaisesRegex(DeviceError, "restored"):
+            settings.change(watch, {"alarm.mode": "off"}, now=NOW)
+        self.assertEqual(self.fake.files[settings.DEVICE], before)
+
+    def test_a_failure_on_the_second_file_names_the_first_changes(self):
+        watch = self.connect()
+        before = dict(self.fake.files)
+        self.fake.disconnect_on_put = 2
+        with self.assertRaisesRegex(DeviceError, "alarm.mode"):
+            settings.change(watch, {"alarm.mode": "off", "units": "imperial"}, now=NOW)
+        self.assertNotEqual(self.fake.files[settings.DEVICE], before[settings.DEVICE])
+
     def test_restore(self):
         watch = self.connect()
         settings.change(watch, {"alarm.time": "07:45"}, now=NOW)
@@ -315,6 +365,67 @@ class SyncTest(Base):
         with self.assertRaises(ValueError):
             pull(self.connect({"/../../evil": b"x"}), self.dir / "copy")
         self.assertFalse((self.dir.parent / "evil").exists())
+
+    def test_two_pulls_at_once_do_not_share_a_partial_file(self):
+        fakes = []
+        for content in (b"first", b"second"):
+            fake = FakeWatch({})
+            fake.files = {"/U/0/20260101/A.BPB": content}
+            self.addCleanup(fake.close)
+            fakes.append(fake)
+        root = self.dir / "copy"
+        barrier = threading.Barrier(2)
+        real_write = Path.write_bytes
+
+        def synchronized(path, data):
+            real_write(path, data)
+            if path.name == "A.BPB.part":
+                barrier.wait(timeout=10)
+
+        errors = []
+
+        def run(fake):
+            try:
+                with Watch(fake.path, timeout=2) as watch:
+                    pull(watch, root)
+            except (DeviceError, ValueError, OSError) as e:
+                errors.append(e)
+
+        with mock.patch.object(Path, "write_bytes", synchronized):
+            threads = [threading.Thread(target=run, args=(fake,)) for fake in fakes]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(errors, [])
+        self.assertIn((root / "U/0/20260101/A.BPB").read_bytes(), (b"first", b"second"))
+
+
+class GetTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeWatch({"/DEVICE.BPB": b"dev"})
+        self.addCleanup(self.fake.close)
+        port = Port(self.fake.path, "Fake", "AAA")
+        self.enterContext(mock.patch.object(cli, "choose_port", lambda device=None: port))
+
+    def run_cli(self, *argv):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["--lang", "en", *argv])
+        return code, out.getvalue() + err.getvalue()
+
+    def test_get_does_not_replace_an_existing_file(self):
+        target = self.dir / "DEVICE.BPB"
+        target.write_bytes(b"keep me")
+        code, out = self.run_cli("get", "/DEVICE.BPB", str(target))
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", out)
+        self.assertEqual(target.read_bytes(), b"keep me")
+        fresh = self.dir / "fresh.BPB"
+        code, _ = self.run_cli("get", "/DEVICE.BPB", str(fresh))
+        self.assertEqual(code, 0)
+        self.assertEqual(fresh.read_bytes(), b"dev")
 
 
 class DataTest(Base):
@@ -529,6 +640,22 @@ class TrendsTest(Base):
         self.assertAlmostEqual(running["efforts"][1000]["value"], 200, delta=1)
         self.assertEqual(found["days"], {"steps": {"value": 300, "date": "2026-05-30"}})
 
+    def test_efforts_with_a_distance_that_goes_down(self):
+        folder = self.dir / "U/0/20260301/E/100000"
+        for name, content in session_files().items():
+            path = self.dir / name[1:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        # the distance goes up, then down, then up again
+        reached = [0, 600, 1200, 300, 900, 1500]
+        samples = [wire.message(1, [wire.uint(3, 1)]), packed(11, reached, "<f")]
+        (folder / "00/SAMPLES.GZB").write_bytes(wire.serialize(samples))
+        found = trends.records(self.dir, [], "en")
+        efforts = found["sports"]["Run & fun"]["efforts"]
+        self.assertTrue(efforts)
+        for record in efforts.values():
+            self.assertGreater(record["value"], 0)
+
 
 class BackupTest(Base):
     def setUp(self):
@@ -634,6 +761,59 @@ class BackupTest(Base):
             backup.restore(self.file, self.dir / "new")
         self.assertEqual(list((self.dir / "outside").iterdir()), [])
 
+    def test_two_restores_at_once_do_not_share_a_partial_file(self):
+        roots = []
+        for label in (b"first", b"second"):
+            root = self.dir / label.decode()
+            path = root / "AAA/U/0/a.BPB"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(label)
+            roots.append(root)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.dir / "state2")):
+            sources = []
+            for number, root in enumerate(roots):
+                source = self.dir / f"backup{number}.zip"
+                backup.create(root, source)
+                sources.append(source)
+            barrier = threading.Barrier(2)
+            real_write = Path.write_bytes
+
+            def synchronized(path, data):
+                real_write(path, data)
+                if path.name == "a.BPB.part":
+                    barrier.wait(timeout=10)
+
+            errors = []
+
+            def run(source):
+                try:
+                    backup.restore(source, self.dir / "new")
+                except (DeviceError, ValueError, OSError) as e:
+                    errors.append(e)
+
+            with mock.patch.object(Path, "write_bytes", synchronized):
+                threads = [threading.Thread(target=run, args=(source,)) for source in sources]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        self.assertEqual(errors, [])
+        self.assertIn((self.dir / "new/AAA/U/0/a.BPB").read_bytes(), (b"first", b"second"))
+
+    def test_an_entry_over_the_limit_is_refused(self):
+        backup.create(self.root, self.file)
+        with mock.patch.object(backup, "ENTRY_MAX", 10), self.assertRaises(backup.BackupError):
+            backup.restore(self.file, self.dir / "new")
+        self.assertFalse((self.dir / "new").exists())
+
+    def test_restore_refuses_when_the_disk_is_too_full(self):
+        backup.create(self.root, self.file)
+        usage = shutil.disk_usage(self.dir)
+        full = mock.patch.object(backup.shutil, "disk_usage", return_value=usage._replace(free=1))
+        with full, self.assertRaisesRegex(backup.BackupError, "disk"):
+            backup.restore(self.file, self.dir / "new")
+        self.assertFalse((self.dir / "new").exists())
+
 
 class WebTest(Base):
     def setUp(self):
@@ -738,6 +918,20 @@ class WebTest(Base):
         self.assertEqual((status, result["changed"][0]["new"]), (200, "07:15"))
         values = {s["key"]: s["value"] for s in json.loads(self.request("GET", "/api/AAA/settings")[1])}
         self.assertEqual(values["alarm.time"], "07:15")
+
+    def test_a_client_that_stops_is_dropped(self):
+        with mock.patch.object(Handler, "timeout", 0.3):
+            server = make_server(self.app, 0)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as connection:
+                connection.settimeout(5)
+                try:
+                    data = connection.recv(1)
+                except ConnectionResetError:
+                    data = b""
+                self.assertEqual(data, b"")  # the server closed the idle connection
 
 
 if __name__ == "__main__":

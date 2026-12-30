@@ -245,8 +245,10 @@ def _efforts(directory: Path, modified: tuple[int, ...]) -> dict[int, float]:
         points = [(p.time.timestamp(), p.distance) for p in exercise.points if p.distance is not None]
         for wanted in EFFORTS:
             first = 0
-            for at, reached in points:
-                while reached - points[first][1] >= wanted:
+            for index, (at, reached) in enumerate(points):
+                # Never let first pass the current point: with a distance that goes
+                # down that could give a negative time or run past the list.
+                while first < index and reached - points[first][1] >= wanted:
                     seconds = at - points[first][0]
                     # Scaled, because the points are not exactly this far apart.
                     seconds *= wanted / (reached - points[first][1])
@@ -255,10 +257,10 @@ def _efforts(directory: Path, modified: tuple[int, ...]) -> dict[int, float]:
     return best
 
 
-def records(root: Path, days: list[Day], lang: str) -> dict:
-    """The highest values for each sport, and among the days."""
+def sport_bests(sessions: list[data.Session]) -> dict:
+    """The highest values for each sport, and the best times over each distance."""
     sports: dict[str, dict] = {}
-    for s in data.sessions(root, lang):
+    for s in sessions:
         kept = sports.setdefault(s.sport, {"count": 0, "best": {}, "efforts": {}})
         kept["count"] += 1
         where = {"id": s.id, "date": s.start.date().isoformat()}
@@ -269,6 +271,11 @@ def records(root: Path, days: list[Day], lang: str) -> dict:
         for meters, seconds in _efforts(s.path, modified).items():
             if seconds < kept["efforts"].get(meters, {"value": math.inf})["value"]:
                 kept["efforts"][meters] = {"value": seconds, **where}
+    return dict(sorted(sports.items(), key=lambda item: -item[1]["count"]))
+
+
+def day_bests(days: list[Day]) -> dict:
+    """The most steps in a day and the longest night among the days."""
     best = {}
     for name in ("steps", "sleep"):
         value, counts = METRICS[name]
@@ -277,7 +284,12 @@ def records(root: Path, days: list[Day], lang: str) -> dict:
         if known:
             top = max(known, key=value)
             best[name] = {"value": value(top), "date": top.date}
-    return {"sports": dict(sorted(sports.items(), key=lambda item: -item[1]["count"])), "days": best}
+    return best
+
+
+def records(root: Path, days: list[Day], lang: str) -> dict:
+    """The highest values for each sport, and among the days."""
+    return {"sports": sport_bests(data.sessions(root, lang)), "days": day_bests(days)}
 
 
 def stale(days: list[Day], today: date) -> int | None:

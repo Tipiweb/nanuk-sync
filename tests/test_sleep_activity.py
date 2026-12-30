@@ -45,6 +45,23 @@ def asampl(entries, first=(2026, 1, 1, 0, 0), minutes=1440, steps=30):
     return wire.serialize(fields)
 
 
+def asampl_zoned(entries, first, first_offset, minutes=1440, steps=30):
+    """An ASAMPL file whose start and class entries carry their own UTC offsets (minutes)."""
+    counts = [0] * minutes
+    for i in range(max(0, minutes - steps), minutes):
+        counts[i] = 1
+    fields = [
+        wire.message(1, local(*first, offset=first_offset)),
+        wire.message(3, [wire.uint(2, 1)]),  # one minute per sample
+        packed(5, counts),
+    ]
+    for kind, when, offset in entries:
+        fields.append(
+            wire.message(7, [wire.uint(1, kind), wire.message(2, local(*when, offset=offset)), wire.float32(3, 0.0)])
+        )
+    return wire.serialize(fields)
+
+
 def dsum(year, steps):
     return wire.serialize([wire.message(1, [wire.uint(1, year)]), wire.uint(2, steps)])
 
@@ -368,6 +385,84 @@ class SleepFromClassesTest(Base):
         self.file((2101, 6, 1), [(1, (2101, 6, 1, 22, 0))], number=1, steps=100)
         self.assertIsNone(data.night(root, "1999-06-02"))
         self.assertEqual(data.days(root), [])
+
+
+class DamagedFilesTest(Base):
+    def test_one_damaged_file_does_not_hide_the_others(self):
+        root = self.file((2026, 3, 1), [(1, (2026, 3, 1, 23, 0))], number=0)
+        self.file((2026, 3, 2), [(1, (2026, 3, 2, 0, 0)), (2, (2026, 3, 2, 7, 0))], number=1)
+        # three kinds of damage, each on a day of its own
+        put(root, "U/0/20260301/ACT/ASAMPL9.BPB", b"\x1f\x8bnot a gzip stream")
+        put(root, "U/0/20260304/ACT/ASAMPL0.BPB", b"\x08")  # a truncated protobuf
+        put(
+            root,
+            "U/0/20260305/ACT/ASAMPL0.BPB",
+            wire.serialize(
+                [
+                    wire.message(1, [wire.message(1, [wire.uint(1, 2026)])]),  # a year without a month
+                    wire.message(3, [wire.uint(2, 1)]),
+                    packed(5, [10, 20]),
+                ]
+            ),
+        )
+        # damage inside a message that can be read itself
+        put(root, "U/0/20260306/DSUM/DSUM.BPB", wire.serialize([wire.Field(1, wire.BYTES, b"\x08"), wire.uint(2, 9)]))
+        put(
+            root,
+            "U/0/20260307/ACT/ASAMPL0.BPB",
+            wire.serialize(
+                [
+                    wire.Field(1, wire.BYTES, b"\x08"),
+                    wire.Field(5, wire.BYTES, b"\x0a\x80"),  # the second number has no end
+                    wire.Field(7, wire.BYTES, b"\x07"),
+                ]
+            ),
+        )
+        days = {d.date: d for d in data.days(root)}
+        self.assertIn("2026-03-02", days)
+        self.assertEqual(days["2026-03-02"].sleep_minutes, 480)
+        self.assertFalse(days.keys() & {"2026-03-01", "2026-03-04", "2026-03-05"})
+        self.assertEqual(data.Msg(wire.serialize([wire.Field(5, wire.BYTES, b"\x0a\x80")])).varints(5), [10])
+
+
+class DaylightSavingTest(Base):
+    def test_the_night_of_the_autumn_change_counts_real_hours(self):
+        # 25-26 October 2026: the clock goes back from +02:00 to +01:00 at 03:00.
+        # Sleep from 23:00 (+02:00) to 07:00 (+01:00) is 9 real hours, 8 wall hours.
+        root = self.dir / "watch"
+        put(
+            root,
+            "U/0/20261025/ACT/ASAMPL0.BPB",
+            asampl_zoned([(1, (2026, 10, 25, 23, 0), 120)], (2026, 10, 25, 18, 0), 120, minutes=360),
+        )
+        put(
+            root,
+            "U/0/20261026/ACT/ASAMPL1.BPB",
+            asampl_zoned([(1, (2026, 10, 26, 0, 0), 120), (2, (2026, 10, 26, 7, 0), 60)], (2026, 10, 26, 0, 0), 120),
+        )
+        [day] = data.days(root)
+        self.assertEqual(day.date, "2026-10-26")
+        self.assertEqual((day.sleep_start, day.sleep_end), ("23:00", "07:00"))
+        self.assertEqual(day.sleep_minutes, 540)
+
+    def test_the_night_of_the_spring_change_counts_real_hours(self):
+        # 28-29 March 2026: the clock goes forward from +01:00 to +02:00 at 02:00.
+        # Sleep from 23:00 (+01:00) to 07:00 (+02:00) is 7 real hours, 8 wall hours.
+        root = self.dir / "watch"
+        put(
+            root,
+            "U/0/20260328/ACT/ASAMPL0.BPB",
+            asampl_zoned([(1, (2026, 3, 28, 23, 0), 60)], (2026, 3, 28, 18, 0), 60, minutes=360),
+        )
+        put(
+            root,
+            "U/0/20260329/ACT/ASAMPL1.BPB",
+            asampl_zoned([(1, (2026, 3, 29, 0, 0), 60), (2, (2026, 3, 29, 7, 0), 120)], (2026, 3, 29, 0, 0), 60),
+        )
+        [day] = data.days(root)
+        self.assertEqual(day.date, "2026-03-29")
+        self.assertEqual((day.sleep_start, day.sleep_end), ("23:00", "07:00"))
+        self.assertEqual(day.sleep_minutes, 420)
 
 
 class StartDateTest(Base):

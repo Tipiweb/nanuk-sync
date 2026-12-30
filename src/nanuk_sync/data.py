@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import re
 import struct
+import tempfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
@@ -17,7 +20,11 @@ from .i18n import t
 
 
 class Msg:
-    """Read-only view of a protobuf message, addressed by field number."""
+    """Read-only view of a protobuf message, addressed by field number.
+
+    A damaged message inside this one reads as an empty message, and a damaged
+    list of numbers stops at the damage: the rest of the file stays readable.
+    """
 
     def __init__(self, raw: bytes = b""):
         self._fields: dict[int, list] = {}
@@ -44,10 +51,10 @@ class Msg:
 
     def msg(self, number: int) -> Msg:
         value = self._last(number)
-        return Msg(value if isinstance(value, bytes) else b"")
+        return _readable(value if isinstance(value, bytes) else b"")
 
     def msgs(self, number: int) -> list[Msg]:
-        return [Msg(v) for v in self._fields.get(number, []) if isinstance(v, bytes)]
+        return [_readable(v) for v in self._fields.get(number, []) if isinstance(v, bytes)]
 
     def varints(self, number: int) -> list[int]:
         out = []
@@ -57,13 +64,17 @@ class Msg:
                 continue
             pos = 0
             while pos < len(value):
-                item, pos = wire.read_varint(value, pos)
+                try:
+                    item, pos = wire.read_varint(value, pos)
+                except wire.WireError:
+                    break
                 out.append(item)
         return out
 
     def _packed(self, number: int, fmt: str) -> list[float]:
         raw = b"".join(v for v in self._fields.get(number, []) if isinstance(v, bytes))
-        return [v for (v,) in struct.iter_unpack(fmt, raw)]
+        size = struct.calcsize(fmt)
+        return [v for (v,) in struct.iter_unpack(fmt, raw[: len(raw) - len(raw) % size])]
 
     def floats(self, number: int) -> list[float]:
         return self._packed(number, "<f")
@@ -72,15 +83,29 @@ class Msg:
         return self._packed(number, "<d")
 
 
+def _readable(raw: bytes) -> Msg:
+    """The message, or an empty one when it is damaged."""
+    try:
+        return Msg(raw)
+    except wire.WireError:
+        return Msg()
+
+
 def load(path: Path) -> Msg:
-    """Load a .BPB or .GZB file; a missing file is an empty message."""
+    """Load a .BPB or .GZB file; a missing or damaged file is an empty message.
+
+    One damaged file must not hide the others. An error reading the file itself
+    (a refused permission, say) is still reported."""
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
         return Msg()
     if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    return Msg(raw)
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError, zlib.error):
+            return Msg()
+    return _readable(raw)
 
 
 def load_any(directory: Path, stem: str) -> Msg:
@@ -95,15 +120,19 @@ def seconds(m: Msg) -> float:
 
 
 def local_datetime(m: Msg) -> datetime | None:
-    """PbLocalDateTime: wall-clock time plus UTC offset in minutes."""
+    """PbLocalDateTime: wall-clock time plus UTC offset in minutes.
+
+    None when the date is incomplete or impossible: one damaged file must not
+    hide the others."""
     day, clock = m.msg(1), m.msg(2)
-    if 1 not in day:
+    try:
+        return datetime(
+            day.int(1), day.int(2), day.int(3),
+            clock.int(1, 0), clock.int(2, 0), clock.int(3, 0), clock.int(4, 0) * 1000,
+            timezone(timedelta(minutes=m.int(4, 0))),
+        )  # fmt: skip
+    except (TypeError, ValueError):
         return None
-    return datetime(
-        day.int(1), day.int(2), day.int(3),
-        clock.int(1, 0), clock.int(2, 0), clock.int(3, 0), clock.int(4, 0) * 1000,
-        timezone(timedelta(minutes=m.int(4, 0))),
-    )  # fmt: skip
 
 
 @dataclass
@@ -427,20 +456,19 @@ def _activity(path: Path) -> Activity:
 
 
 def _file_times(m: Msg, counts: list[int]) -> tuple[datetime, datetime, float] | None:
-    """The time a file covers and its sample interval; None when the time is unknown or absurd."""
+    """The time a file covers and its sample interval; None when the time is unknown or absurd.
+
+    The times keep their UTC offset, so durations, overlaps and sorting are real
+    time. A file whose offset is missing is placed as if it were UTC."""
     if 1 not in m:
         return None
-    try:
-        start = local_datetime(m.msg(1))
-    except ValueError:
-        return None  # a wrong clock can write impossible dates
+    start = local_datetime(m.msg(1))
     if start is None:
-        return None
-    start = start.replace(tzinfo=None)
+        return None  # a wrong clock can write impossible dates
     if not MIN_YEAR <= start.year <= MAX_YEAR:
         return None
     interval = seconds(m.msg(3)) or 60.0  # normally one minute
-    span = min(len(counts) * interval, (KNOWN_UNTIL - start).total_seconds())
+    span = min(len(counts) * interval, (KNOWN_UNTIL - start.replace(tzinfo=None)).total_seconds())
     return start, start + timedelta(seconds=span), interval
 
 
@@ -448,17 +476,15 @@ def _classes(m: Msg) -> list[tuple[datetime, int]]:
     """When each activity class of one file begins, in the order of the file.
 
     A file opens with a placeholder class 8, whose time can be half a minute after
-    the true first class that follows it: the order counts, not the time.
+    the true first class that follows it: the order counts, not the time. The times
+    keep their UTC offset, so that they compare in real time.
     """
     found = []
     for entry in m.msgs(7):
-        try:
-            when = local_datetime(entry.msg(2))
-        except ValueError:
-            continue  # a wrong clock can write impossible dates
+        when = local_datetime(entry.msg(2))
         kind = entry.int(1)
         if when is not None and kind is not None:
-            found.append((when.replace(tzinfo=None), kind))
+            found.append((when, kind))
     return found
 
 
@@ -469,6 +495,7 @@ def _timeline(files: list[Activity]) -> list[tuple[datetime, datetime, int]]:
     never beyond. Where files overlap, a class other than 8 wins over 8, and
     between two others the lower file number wins. Time that no file covers is
     unknown and counts as not worn, except a short gap: the class goes on.
+    Times compare in real time: their UTC offset is kept.
     """
     events = []
     for sample in files:
@@ -546,12 +573,15 @@ def _window_end(moment: datetime) -> date:
 
 
 def _clip(runs: list[tuple[datetime, datetime, int]]) -> dict[date, list[tuple[datetime, datetime, int]]]:
-    """Split the class timeline, oldest first, into 18:00-to-18:00 windows."""
+    """Split the class timeline, oldest first, into 18:00-to-18:00 windows.
+
+    The windows stay in the local time of the entry; the spans between them are
+    real time."""
     windows: dict[date, list[tuple[datetime, datetime, int]]] = {}
     for begin, end, kind in runs:
         start = begin
         while start < end:
-            stop = min(end, datetime.combine(_window_end(start), time(18)))
+            stop = min(end, datetime.combine(_window_end(start), time(18), start.tzinfo))
             if stop <= start:
                 break  # date.max: there is no next window
             windows.setdefault(_window_end(start), []).append((start, stop, kind))
@@ -653,7 +683,7 @@ def _class_night(root: Path, end: date) -> dict | None:
         if not phases or phases[-1]["stage"] != stage:
             phases.append({"at": round(max(0, (begin - onset).total_seconds())), "stage": stage})
     return {
-        "start": onset.isoformat(),
+        "start": onset.replace(tzinfo=None).isoformat(),
         "seconds": (stop - onset).total_seconds(),
         "phases": phases,
         "stages": False,
@@ -661,11 +691,12 @@ def _class_night(root: Path, end: date) -> dict | None:
 
 
 def _steps(samples: list[Activity]) -> int:
-    """The steps of a day: for each minute, the largest count among the files.
+    """The steps of a day: for each real minute, the largest count among the files.
 
     Files that overlap in time must not count the same minutes twice; files
     that do not overlap give the same total as a plain sum. A file without a
-    readable start time cannot be placed in a minute and is added whole.
+    start time cannot be placed in a minute and is added whole; one whose time
+    is impossible or absurd is ignored.
     """
     whole = 0
     placed = []
@@ -686,7 +717,7 @@ def _steps(samples: list[Activity]) -> int:
         return whole + sum(sum(counts) for _, counts in placed)
     per_minute: dict[int, int] = {}
     for (start, _, interval), counts in placed:
-        base = start.toordinal() * 1440 + start.hour * 60 + start.minute
+        base = int(start.timestamp() // 60)  # real minutes, so a repeated hour is not merged
         for i, value in enumerate(counts):
             minute = base + int(i * interval // 60)
             if value > per_minute.get(minute, 0):
@@ -804,6 +835,7 @@ def set_start_date(root: Path, day: date | None) -> None:
         path.unlink(missing_ok=True)
         return
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    partial = path.with_name(path.name + ".part")
-    partial.write_text(json.dumps({"start": day.isoformat()}) + "\n", "utf-8")
-    partial.replace(path)
+    handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=root)
+    with os.fdopen(handle, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"start": day.isoformat()}) + "\n")
+    Path(name).replace(path)

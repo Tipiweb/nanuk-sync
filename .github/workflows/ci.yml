@@ -44,8 +44,8 @@ jobs:
       - run: python -m unittest discover tests
         env:
           PYTHONPATH: src
-      - name: ioreg and IOKit answer, with no watch connected
-        run: python -c "from nanuk_sync import macos; print(macos._serial_ports(), macos._hid_ports())"
+      - name: ioreg and IOKit answer and nothing crashes, with no watch connected
+        run: python -X faulthandler tools/check_macos.py
         env:
           PYTHONPATH: src
 

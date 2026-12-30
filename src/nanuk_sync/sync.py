@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import data
-from .device import StatusError, Watch
+from .device import BUSY, StatusError, Watch
 from .i18n import t
 
 # Firmware resources (fonts, translations, satellite data): large and not personal data.
@@ -44,7 +46,9 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
     stamp = first.strftime("%Y%m%d") if first else None
     try:
         users = watch.listdir("/U/0/")
-    except StatusError:
+    except StatusError as e:
+        if e.code in BUSY:
+            raise  # busy: nothing was copied, and the caller must know it
         users = []
     seen = [m[1] for e in users if (m := HISTORY.match("/U/0/" + e.name))]
     # A flat battery can reset the clock to 2015: the last days listed count
@@ -54,7 +58,9 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
     def visit(directory: str) -> None:
         try:
             entries = watch.listdir(directory)
-        except StatusError:
+        except StatusError as e:
+            if directory == "/" or e.code in BUSY:
+                raise  # the root, or a busy watch: the copy did not happen
             report.refused.append(directory)
             return
         for entry in entries:
@@ -74,16 +80,20 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
             progress(remote)
             try:
                 content = watch.read(remote)
-            except StatusError:
+            except StatusError as e:
+                if e.code in BUSY:
+                    raise  # busy: the copy did not happen
                 report.refused.append(remote)
                 continue
             if local.exists() and local.read_bytes() == content:
                 report.unchanged += 1
                 continue
             local.parent.mkdir(parents=True, exist_ok=True)
-            partial = local.with_name(local.name + ".part")
-            partial.write_bytes(content)
-            partial.replace(local)
+            # A unique partial name: another process may be copying at the same time.
+            handle, name = tempfile.mkstemp(prefix=local.name + ".", suffix=".part", dir=local.parent)
+            with os.fdopen(handle, "wb") as f:
+                f.write(content)
+            Path(name).replace(local)
             report.copied.append(remote)
 
     visit("/")

@@ -35,6 +35,7 @@ _VENDOR = int(VENDOR_ID, 16)
 _UTF8 = 0x08000100  # kCFStringEncodingUTF8
 _CFNUMBER_INT = 9  # kCFNumberIntType
 _OUTPUT = 1  # kIOHIDReportTypeOutput
+_SEIZE = 1  # kIOHIDOptionsTypeSeizeDevice: exclusive access, as hidapi does by default
 _DEFAULT_MODE = b"kCFRunLoopDefaultMode"  # the value of the kCFRunLoopDefaultMode constant
 
 # void (*)(void *context, IOReturn result, void *sender, IOHIDReportType type,
@@ -94,8 +95,6 @@ def _declare(iokit, cf) -> None:
     iokit.IOHIDManagerCreate.restype = ctypes.c_void_p
     iokit.IOHIDManagerSetDeviceMatching.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     iokit.IOHIDManagerSetDeviceMatching.restype = None
-    iokit.IOHIDManagerScheduleWithRunLoop.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-    iokit.IOHIDManagerScheduleWithRunLoop.restype = None
     iokit.IOHIDManagerCopyDevices.argtypes = [ctypes.c_void_p]
     iokit.IOHIDManagerCopyDevices.restype = ctypes.c_void_p
     iokit.IOHIDDeviceGetProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
@@ -260,13 +259,12 @@ def _hid_devices() -> list[dict]:
     manager = iokit.IOHIDManagerCreate(None, 0)
     if not manager:
         raise DeviceError(t("error.iokit", reason=t("error.iokit_code", code=0)))
-    mode = _run_loop_mode(cf)
     try:
         # NULL matching: every device, filtered by vendor id below. The manager is
         # never opened: that would grab keyboards too and ask for Input Monitoring.
+        # It is never scheduled on a run loop either: it lists the devices without
+        # one, and releasing a scheduled manager crashes the process.
         iokit.IOHIDManagerSetDeviceMatching(manager, None)
-        iokit.IOHIDManagerScheduleWithRunLoop(manager, cf.CFRunLoopGetCurrent(), mode)
-        cf.CFRunLoopRunInMode(mode, 0.05, False)  # let the manager see the devices
         devices = iokit.IOHIDManagerCopyDevices(manager)
         found = []
         if devices:
@@ -280,7 +278,6 @@ def _hid_devices() -> list[dict]:
                 cf.CFRelease(devices)
         return found
     finally:
-        cf.CFRelease(mode)
         cf.CFRelease(manager)
 
 
@@ -313,7 +310,9 @@ class FileHidLink(_MacFile, _HidLink):
 class HidLink(_HidLink):
     """The HID packet protocol of older devices, over IOKit instead of a file.
 
-    The ref comes retained from _hid_devices(); close() releases it.
+    The ref comes retained from _hid_devices(); close() releases it. The device
+    is opened exclusively (kIOHIDOptionsTypeSeizeDevice), so that a second
+    process fails to open it, like the flock on Linux.
     """
 
     def __init__(self, info: dict, path: str, timeout: float):
@@ -324,10 +323,12 @@ class HidLink(_HidLink):
         self._iokit, self._cf = _frameworks()
         self._mode = _run_loop_mode(self._cf)
         self._ref = info["ref"]
+        self._opened = False
         try:
-            code = self._iokit.IOHIDDeviceOpen(self._ref, 0)
+            code = self._iokit.IOHIDDeviceOpen(self._ref, _SEIZE)
             if code != 0:
                 raise DeviceError(t("error.open", path=path, reason=t("error.iokit_code", code=code)))
+            self._opened = True
             self._report_buffer = (ctypes.c_uint8 * HID_PACKET)()  # kept: IOKit writes into it
             self._callback = _REPORT_CALLBACK(self._on_report)  # kept: IOKit calls it
             self._iokit.IOHIDDeviceRegisterInputReportCallback(
@@ -371,7 +372,8 @@ class HidLink(_HidLink):
             return
         ref, self._ref = self._ref, None
         self._iokit.IOHIDDeviceUnscheduleFromRunLoop(ref, self._cf.CFRunLoopGetCurrent(), self._mode)
-        self._iokit.IOHIDDeviceClose(ref, 0)
+        if self._opened:
+            self._iokit.IOHIDDeviceClose(ref, _SEIZE)
         self._cf.CFRelease(ref)
         self._cf.CFRelease(self._mode)
 

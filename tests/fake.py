@@ -120,6 +120,11 @@ class FakeWatch:
         self.queries = []
         self.reads = []
         self.corrupt_next_write = False
+        self.put_count = 0
+        self.disconnect_on_put = 0  # unplug instead of answering the request after this many PUTs; 0 = never
+        self.disconnect_on_next = False
+        self.deaf_after_put = False  # do not answer the read that follows a PUT
+        self.deaf_next_get = False
         self.clock = wire.serialize([wire.message(1, date(2020, 1, 1)), wire.message(2, clock(0, 0)), wire.uint(3, 0)])
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
@@ -128,9 +133,12 @@ class FakeWatch:
         self.thread.start()
 
     def close(self):
-        os.close(self.slave)
+        for fd in (self.slave, self.master):
+            try:
+                os.close(fd)
+            except OSError:
+                pass  # already closed, for example by a simulated disconnection
         self.thread.join(2)
-        os.close(self.master)
 
     def _take(self, size):
         data = b""
@@ -175,6 +183,10 @@ class FakeWatch:
                 assert self._frame() == (8, b"")
 
     def _answer(self, message):
+        if self.disconnect_on_next:
+            # The request was read, but the watch is unplugged instead of answering.
+            os.close(self.master)
+            return
         head = int.from_bytes(message[:2], "little")
         if head & 0x8000:
             query = head & 0x7FFF
@@ -197,12 +209,22 @@ class FakeWatch:
         elif path not in self.files:
             self._status(106 if command == PUT else 103)
         elif command == GET:
+            if self.deaf_next_get:
+                self.deaf_next_get = False
+                return  # no answer: the watch has stopped answering
             self.reads.append(path)
             self._reply(self.files[path])
         else:
             self.files[path] = content[:-1] if self.corrupt_next_write else content
             self.corrupt_next_write = False
             self._reply(b"")
+            if command == PUT:
+                self.put_count += 1
+                if self.disconnect_on_put and self.put_count >= self.disconnect_on_put:
+                    self.disconnect_on_next = True  # unplugged before the next answer
+                elif self.deaf_after_put:
+                    self.deaf_after_put = False
+                    self.deaf_next_get = True
 
 
 class FakeLoop(FakeWatch):

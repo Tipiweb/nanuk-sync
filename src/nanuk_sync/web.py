@@ -11,14 +11,14 @@ import tempfile
 import threading
 import webbrowser
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, backup, cli, data, encryption, i18n, settings, trends, wire
+from . import __version__, backup, cli, data, encryption, i18n, report, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -61,8 +61,8 @@ class App:
         port = cli.choose_port(serial)
         with self.lock, cli.open_watch(port) as watch:
             report = pull(watch, data.device_dir(self.root, port.serial))
-            drift = cli.fix_clock(watch)
-        return {"copied": len(report.copied), "drift": round(drift)}
+            drift, zone_only = cli.fix_clock(watch)
+        return {"copied": len(report.copied), "drift": round(drift), "zone": zone_only}
 
     def settings(self, serial: str) -> list[dict]:
         with self.lock, cli.open_watch(cli.choose_port(serial)) as watch:
@@ -105,6 +105,16 @@ class App:
 
     def overview(self, serial: str) -> dict:
         return trends.overview(data.device_dir(self.root, serial), i18n.language())
+
+    def report(self, serial: str, query: dict) -> dict:
+        root = data.device_dir(self.root, serial)
+        period = query.get("period", ["week"])[0]
+        if period not in ("week", "month"):
+            raise ValueError(t("error.request"))
+        raw = query.get("start", [""])[0]
+        start = data.parse_start(raw) if raw else date.today()
+        lang = i18n.language()
+        return report.report(root, data.days(root), data.sessions(root, lang), period, start)
 
     def night(self, serial: str, day: str) -> dict | None:
         return data.night(data.device_dir(self.root, serial), day)
@@ -162,6 +172,7 @@ class Handler(BaseHTTPRequestHandler):
     app: App
     server_version = "NanukSync"
     sys_version = ""
+    timeout = 60  # seconds: a client that stops answering must not hold a thread
 
     def log_message(self, *args) -> None:
         pass
@@ -278,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.history, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/overview", path):
             self._run(self.app.overview, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/report", path):
+            self._run(self.app.report, m[1], parse_qs(url.query))
         elif m := re.fullmatch(r"/api/([^/]+)/night/([\d-]+)", path):
             self._run(self.app.night, m[1], m[2])
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):

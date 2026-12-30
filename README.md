@@ -8,6 +8,7 @@ bear in Inuktitut.
 - copy training sessions, sleep, activity and recovery data from the watch
 - see them in a small web app that runs on your computer, or in the terminal
 - follow your sleep, night heart rate and its variability, activity, heart rate zones and records over weeks or months
+- sum up a calendar week or month next to the previous one, in the terminal or on a printable page
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
 - keep everything in one verified backup file
 - export sessions to GPX or TCX, and days to CSV
@@ -55,11 +56,13 @@ There is no udev rule to install on a Mac. The macOS version has not been tried 
 ```sh
 nanuk web                       # open the web app
 nanuk sync                      # copy new data, set the clock if it is off
+nanuk auto                      # copy by itself, each time the watch is plugged in
 nanuk sessions                  # list sessions
 nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
 nanuk advice                    # compare the last days with recommendations and your past
 nanuk records
+nanuk report              # sum up the week next to the previous one (--month for the month)
 nanuk backup                    # save all the copied data in one file
 nanuk start-date 2026-12-31     # ignore the days before this date (nothing is deleted)
 nanuk settings                  # show the settings and their possible values
@@ -79,6 +82,13 @@ after its serial number, and files deleted from the watch are kept. With several
 the command. A start date (`nanuk start-date 2026-12-31`, `nanuk start-date --clear` to remove it, also in the web app
 under *Settings*) hides and skips the days before it, which helps with a watch that had a previous owner: nothing is
 ever deleted, on the watch or on the computer, and a backup still contains everything.
+
+### Automatic copy
+
+`nanuk auto` runs until Ctrl+C and copies each watch once when it is plugged in, then again after six hours; a busy
+or unplugged watch is tried again later, and a desktop notification ends a copy when that is simple.
+`nanuk auto --install` starts it at login, and `nanuk auto --uninstall` removes that. While the automatic copy runs,
+the web app cannot use the watch, and the other way round: a port is opened exclusively.
 
 ### Changing settings
 

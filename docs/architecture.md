@@ -6,8 +6,10 @@
 | `device.py` | finds the devices, and speaks the file protocol over serial or HID |
 | `macos.py` | on macOS: finds the watches (ioreg, IOKit) and opens them; macOS folders |
 | `sync.py` | copies new files to the computer; never writes to the watch |
+| `auto.py` | `nanuk auto`: copies by itself when a watch is plugged in, and starts at login |
 | `data.py` | turns the copied files into sessions, points, days and nights |
 | `trends.py` | averages, records and [advice](advice.md) |
+| `report.py` | a summary of a calendar week or month, next to the previous one |
 | `backup.py` | one verified file with everything, and its return |
 | `encryption.py` | runs `age` for optional encrypted backups, verification and import |
 | `export.py` | writes GPX and TCX |
@@ -31,6 +33,10 @@
   fake `age`; one real-`age` round trip is optional, and real hardware-key plugins are untested.
 - **A start date hides, never deletes.** Days before it are neither copied nor shown; their files stay on the computer
   and in backups.
+- **One copy at a time, and never two programs on one port.** `nanuk auto` reuses the code of `nanuk sync`
+  (`cli.sync_port`) and opens one port at a time. Opening a port takes an exclusive lock, so a watch held by the web
+  app or by another program is reported in one line and tried again later, with a pause that grows up to ten
+  minutes.
 - **Local only.** The web server listens on the loopback address, checks the `Host` header, needs a random token and
   sends a strict content security policy.
 
@@ -41,6 +47,7 @@
 | `~/.local/share/nanuk-sync/<serial>/` | copy of the watch, with its own paths |
 | `~/.local/share/nanuk-sync/<serial>/start-date.json` | first day shown and copied, when one was set |
 | `~/.local/state/nanuk-sync/backups/` | settings files saved before each change |
+| `~/.config/systemd/user/nanuk-sync-auto.service`, or `~/Library/LaunchAgents/nanuk-sync-auto.plist` | the file that starts `nanuk auto` at login, when `--install` was used |
 
 `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected. On macOS, both live under
 `~/Library/Application Support/nanuk-sync/`: the copies in it, the settings backups in its `backups` folder.
@@ -54,3 +61,8 @@ them with IOHIDDevice through ctypes, receiving input reports on a CoreFoundatio
 in `device._HidLink`; only the reading and writing of packets differs (the report id is byte 0 on both systems, and
 IOKit also takes it as an argument). The IOKit and CoreFoundation frameworks are loaded only on macOS. This code has
 not been tried with a real device.
+
+`nanuk auto` looks for devices every 60 seconds on macOS against 30 on Linux, because each look runs `ioreg` and
+enumerates the HID devices through IOKit, which costs CPU; a watch plugged in is seen within a minute either way.
+Serial ports are opened exclusively (flock, or TIOCEXCL where flock does not work), and HID devices with
+kIOHIDOptionsTypeSeizeDevice, so two programs cannot talk to the same watch.

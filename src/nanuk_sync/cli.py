@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import os
 import sys
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, backup, data, encryption, i18n, routes, settings, trends, wire
+from . import __version__, backup, data, encryption, i18n, report, routes, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -61,14 +62,17 @@ def copied_dir(args) -> Path:
     return args.dir / next(iter(found))
 
 
-def fix_clock(watch: Watch) -> float:
-    """Set the clock if it is off. Return how far off it was, in seconds."""
-    now = datetime.now().astimezone()
-    clock = watch.clock()
-    drift = (clock.replace(tzinfo=None) - now.replace(tzinfo=None)).total_seconds()
-    if abs(drift) > CLOCK_TOLERANCE or clock.utcoffset() != now.utcoffset():
-        watch.set_clock(datetime.now().astimezone())
-    return drift
+def fix_clock(watch: Watch, now: datetime | None = None) -> tuple[float, bool]:
+    """Set the clock if it is off.
+
+    Return (the real drift in seconds, whether only the time zone differed)."""
+    clock = watch.clock()  # first: a busy watch can take seconds to answer
+    now = now or datetime.now().astimezone()
+    drift = (clock - now).total_seconds()  # real time, not wall time
+    zone = clock.utcoffset() != now.utcoffset()
+    if abs(drift) > CLOCK_TOLERANCE or zone:
+        watch.set_clock(now)
+    return drift, zone and abs(drift) <= CLOCK_TOLERANCE
 
 
 def _duration(value: float) -> str:
@@ -89,25 +93,63 @@ def cmd_info(args) -> None:
             print(f"  {t('cli.storage'):9} {storage}")
 
 
+def clock_text(drift: float, zone_only: bool) -> str:
+    """What fix_clock found, in one line."""
+    return t("cli.zone_checked") if zone_only else t("cli.clock_checked", drift=f"{drift:+.0f}")
+
+
+def sync_port(
+    port: Port,
+    directory: Path,
+    everything: bool = False,
+    clock: bool = True,
+    progress=lambda path: None,
+    copied=lambda report, target: None,
+):
+    """Copy one connected device and set its clock if it is off: the work of `nanuk sync`.
+
+    `copied` is called with the report and the target directory once the copy
+    is done, before the clock is checked. Return the report, the result of
+    fix_clock (None when the clock was not checked) and the target directory.
+    """
+    target = data.device_dir(directory, port.serial)
+    with open_watch(port) as watch:
+        report = pull(watch, target, everything, progress)
+        copied(report, target)
+        checked = fix_clock(watch) if clock else None
+    return report, checked, target
+
+
 def cmd_sync(args) -> None:
     show = sys.stderr.isatty()
-    port = choose_port(args.device)
-    target = data.device_dir(args.dir, port.serial)
-    with open_watch(port) as watch:
-        report = pull(
-            watch,
-            target,
-            args.all,
-            lambda path: print(f"\r\033[K{path}", end="", file=sys.stderr, flush=True) if show else None,
-        )
+
+    def progress(path: str) -> None:
+        if show:
+            print(f"\r\033[K{path}", end="", file=sys.stderr, flush=True)
+
+    def copied(report, target: Path) -> None:
+        # Said before the clock is checked: a clock failure must not hide the copy.
         if show:
             print("\r\033[K", end="", file=sys.stderr)
         print(t("cli.copied", n=len(report.copied), unchanged=report.unchanged, directory=target))
         if report.refused:
             print(t("cli.refused", n=len(report.refused)))
-        if not args.no_clock:
-            drift = fix_clock(watch)
-            print(t("cli.clock_checked", drift=f"{drift:+.0f}"))
+
+    _, clock, _ = sync_port(choose_port(args.device), args.dir, args.all, not args.no_clock, progress, copied)
+    if clock:
+        print(clock_text(*clock))
+
+
+def cmd_auto(args) -> None:
+    from . import auto
+
+    if args.install:
+        # The service has another environment (no XDG_DATA_HOME), so the folder is always written.
+        auto.install(args.dir, args.device)
+    elif args.uninstall:
+        auto.uninstall()
+    else:
+        auto.run(args.dir, args.device)
 
 
 def cmd_sessions(args) -> None:
@@ -202,6 +244,138 @@ def cmd_records(args) -> None:
 
 def _only(found: dict, name: str) -> list[dict]:
     return [found[name]] if name in found else []
+
+
+def _round(value: float) -> int:
+    """Round half up, as the web app's Math.round does, so that both show the same figure."""
+    return math.floor(value + 0.5)
+
+
+def _hm(minutes: float) -> str:
+    whole = _round(minutes)
+    return f"{whole // 60} h {whole % 60:02d}"
+
+
+def _hhmm(minutes: float) -> str:
+    """Minutes from midnight, negative in the evening, as a clock time."""
+    m = _round(minutes) % 1440
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def _signed(value: float, unit: str = "") -> str:
+    rounded = _round(value)
+    text = f"{rounded:+d}" if rounded else "0"
+    return f"{text} {unit}" if unit else text
+
+
+def _signed_km(meters: float) -> str:
+    if not meters:
+        return "0.00 km"
+    return f"{meters / 1000:+.2f} km"
+
+
+def _bedtime_diff(minutes: float) -> str:
+    """A bedtime difference says earlier or later, not higher or lower."""
+    rounded = _round(minutes)
+    if not rounded:
+        return "0 min"
+    word = t("web.report.later" if rounded > 0 else "web.report.earlier")
+    return f"{abs(rounded)} min {word}"
+
+
+def _compare(item: dict, fmt, dfmt) -> str:
+    """The value, then the previous one and the difference when there is one."""
+    text = fmt(item["value"]) if item["value"] is not None else "-"
+    if item["previous"] is not None:
+        text += f" ({t('web.report.before', value=fmt(item['previous']))}"
+        if item["difference"] is not None:
+            text += f", {dfmt(item['difference'])}"
+        elif item["value"] is not None:
+            text += f", {t('web.report.few')}"
+        text += ")"
+    return text
+
+
+REPORT_METRICS = (
+    ("sleep", "web.sleep_average", _hm, lambda d: _signed(d, "min")),
+    ("bedtime", "web.report.bedtime", _hhmm, _bedtime_diff),
+    ("night_hr", "web.night_hr", lambda v: f"{_round(v)} bpm", lambda d: _signed(d, "bpm")),
+    ("night_hrv", "web.hrv", lambda v: f"{_round(v)} ms", lambda d: _signed(d, "ms")),
+    ("steps", "web.steps_average", lambda v: i18n.number(_round(v)), _signed),
+    ("active", "web.active_average", lambda v: i18n.number(_round(v)), lambda d: _signed(d, "min")),
+)
+
+
+def _record_text(r: dict) -> tuple[str, object]:
+    """The label and the formatter of one beaten record."""
+    sport = f" ({r['sport']})" if "sport" in r else ""
+    if r["kind"] == "steps":
+        return t("web.most_steps"), lambda v: i18n.number(_round(v))
+    if r["kind"] == "sleep":
+        return t("web.longest_night"), _hm
+    if r["kind"] == "distance":
+        return t("web.longest_distance") + sport, lambda v: f"{v / 1000:.2f} km"
+    if r["kind"] == "duration":
+        return t("web.longest_duration") + sport, _duration
+    if r["kind"] == "ascent":
+        return t("web.highest_ascent") + sport, lambda v: f"{_round(v)} m"
+    return t("web.fastest", distance=f"{r['meters'] / 1000:g} km") + sport, _duration
+
+
+def _aligned(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Pad the labels so that the values line up in a column, as the other commands do."""
+    width = max((len(label) for label, _ in rows), default=0)
+    return [(label.ljust(width), text) for label, text in rows]
+
+
+def cmd_report(args) -> None:
+    root = copied_dir(args)
+    start = data.parse_start(args.date) if args.date else date.today()
+    found = report.report(
+        root, data.days(root), data.sessions(root, i18n.language()), "month" if args.month else "week", start
+    )
+    kind = t("web.report.week" if found["period"] == "week" else "web.report.month")
+    print(f"{kind} {t('web.report.range', first=found['start'], last=found['end'])}")
+    if found["partial"] and found["previous_days"]:
+        print(t("web.report.partial", n=found["previous_days"]))
+    shown = False
+    rows = []
+    for name, label, fmt, dfmt in REPORT_METRICS:
+        m = found["metrics"][name]
+        if m["value"] is None:
+            continue  # no data for this figure: no empty line
+        shown = True
+        days = t("web.report.days", n=m["count"], of=found["days"])
+        rows.append((t(label).split(" (")[0], f"{_compare(m, fmt, dfmt)}, {days}"))
+    for label, text in _aligned(rows):
+        print(f"{label}  {text}")
+    if found["training"]:
+        shown = True
+        print(t("web.report.training"))
+        rows = []
+        for sport, entry in found["training"].items():
+            figures = (
+                (t("web.sessions"), entry["count"], lambda v: i18n.number(_round(v)), _signed),
+                (t("web.duration"), entry["duration"], _duration, lambda d: _signed(d / 60, "min")),
+                (t("web.distance"), entry["distance"], lambda v: f"{v / 1000:.2f} km", _signed_km),
+            )
+            parts = [f"{label} {_compare(item, fmt, dfmt)}" for label, item, fmt, dfmt in figures]
+            days = t("web.report.days", n=entry["days"], of=found["days"])
+            rows.append((sport, ", ".join(parts) + f", {days}"))
+        for label, text in _aligned(rows):
+            print(f"  {label}  {text}")
+    if found["records"]:
+        shown = True
+        print(t("web.report.records"))
+        rows = []
+        for r in found["records"]:
+            label, fmt = _record_text(r)
+            before = t("web.report.before", value=fmt(r["previous"]))
+            rows.append((f"{r['date']}  {label}", f"{fmt(r['value'])} ({before})"))
+        for label, text in _aligned(rows):
+            print(f"  {label}  {text}")
+    if not shown:
+        print(t("web.report.no_data"))
 
 
 def cmd_backup(args) -> None:
@@ -358,7 +532,11 @@ def cmd_get(args) -> None:
     with open_watch(choose_port(args.device)) as watch:
         content = watch.read(args.path)
     target = args.output or Path(args.path.rsplit("/", 1)[1])
-    target.write_bytes(content)
+    try:
+        with open(target, "xb") as f:  # never replace an existing file
+            f.write(content)
+    except FileExistsError:
+        raise ValueError(t("error.exists", file=target)) from None
     print(target)
 
 
@@ -397,6 +575,10 @@ def parser() -> argparse.ArgumentParser:
     c = command("sync", cmd_sync)
     c.add_argument("--all", action="store_true", help=t("cli.help.all"))
     c.add_argument("--no-clock", action="store_true", help=t("cli.help.no_clock"))
+    c = command("auto", cmd_auto)
+    group = c.add_mutually_exclusive_group()
+    group.add_argument("--install", action="store_true", help=t("cli.help.auto_install"))
+    group.add_argument("--uninstall", action="store_true", help=t("cli.help.auto_uninstall"))
     command("sessions", cmd_sessions)
     c = command("export", cmd_export)
     c.add_argument("session", nargs="*", help=t("cli.help.session"))
@@ -410,6 +592,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--clear", action="store_true", help=t("cli.help.start_clear"))
     command("advice", cmd_advice)
     command("records", cmd_records)
+    c = command("report", cmd_report)
+    c.add_argument("--month", action="store_true", help=t("cli.help.report_month"))
+    c.add_argument("date", nargs="?", metavar=t("cli.date"), help=t("cli.help.report_date"))
     c = command("backup", cmd_backup)
     c.add_argument("file", nargs="?", type=Path, help=t("cli.help.backup_file"))
     c.add_argument(

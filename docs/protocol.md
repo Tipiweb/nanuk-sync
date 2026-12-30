@@ -56,7 +56,7 @@ updates its physical profile by itself, for example the maximum heart rate when 
 | `/U/0/S/UDEVSET.BPB` | device settings |
 | `/U/0/S/PREFS.BPB` | units and formats |
 | `/U/0/S/PHYSDATA.BPB` | weight, height, heart rate limits |
-| `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance, calories, and time at each intensity; can start again from zero after a restart |
+| `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance, calories, and time at each intensity; can start again from zero after a restart. Field 7 holds eight durations (messages of hours, minutes, seconds): 1 not worn, 2 sleep, 3 sedentary, 4 light, 5 and 6 moderate, 7 and 8 vigorous — the activity class plus one, with not worn first. Checked against the activity classes on 46 days |
 | `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute (field 5) and activity classes (field 7); one file for each start of the watch |
 | `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases; absent on devices such as the Loop 2, which write activity classes only |
 | `/U/0/<day>/NR/NR.BPB` | overnight recovery |

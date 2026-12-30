@@ -7,10 +7,17 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 First version.
 
 - Copy of sessions, sleep, activity and recovery data over USB, for recent watches and older HID devices
+- Automatic copy with `nanuk auto`: each watch is copied once when it is plugged in, then every six hours; a busy,
+  held or unplugged watch does not stop the loop and is tried again with growing pauses; a desktop notification
+  ends a copy when that is simple
+- `nanuk auto --install` starts the copy at login (systemd user unit on Linux, LaunchAgent plist on macOS, never
+  sudo, never replacing a file it did not write) and `--uninstall` removes only that file
 - Clock and up to 23 settings, with backup, verification and restore
 - Export to GPX, TCX and CSV
 - Trends over weeks and months for sleep, night heart rate, variability, activity and heart rate zones
 - Records, and advice with its rules and sources
+- A summary of a calendar week or month next to the previous one: `nanuk report` (`--month` for the month),
+  and a printable *Report* / *Bilan* tab in the web app
 - Backup of all the copied data in one verified file
 - Optional backup encryption with age, including encrypted verify and import
 - Sleep from the activity classes of devices without SLEEPRES (such as the Loop 2), without stages
