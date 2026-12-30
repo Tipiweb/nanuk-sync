@@ -48,6 +48,43 @@ or `11 05`, and the number of that packet.
 After its date changes, the Loop 2 answers 208 (wait for idling) for a short time; the request can be sent again. It also
 updates its physical profile by itself, for example the maximum heart rate when the age changes.
 
+## Bluetooth
+
+The same requests and answers go over Bluetooth Low Energy, in the service `FEEE`. A Grit X Pro that was paired with a
+Linux computer answered the clock query and listed its folders this way, with nothing sent before. What follows was read
+in the source of Polar's [BLE SDK](https://github.com/polarofficial/polar-ble-sdk), then confirmed by those answers for
+short requests; requests longer than one packet have not been sent to a watch.
+
+| Characteristic | Use |
+|---|---|
+| `FB005C51-02E7-F387-1CAD-8ACD2D8DF0C8` | requests (write without response) and answers (notifications) |
+| `FB005C52-...` | notifications of the watch |
+| `FB005C53-...` | notifications to the watch: start and end of a sync, but also a reset |
+
+Each packet is one byte, then a part of the message. Nobody asks for the next packet.
+
+| Bits | Meaning |
+|---|---|
+| 0 | 0 for the first packet of a message, 1 for the others |
+| 1-2 | 0: a 16-bit status code follows; 1: last packet; 3: more packets follow |
+| 4-7 | packet number, from 0 to 15 and again |
+
+Without the announcement of a sync, a Grit X Pro ends the connection after 66 seconds, whatever is read, sends about
+2.4 kB per second, and then refused two new connections. With it, the connection held for a whole copy of 5.8 MB in under
+seven minutes, about 15 kB per second. A packet can still be lost: it happened once in four reads of a file of 134 kB.
+
+| Order | Message | Bytes |
+|---|---|---|
+| 1 | query 13, may a sync start (on `FB005C51`, answered) | `0d 80` |
+| 2 | notification 8, open a session (on `FB005C53`, like the next ones) | `08` |
+| 3 | notification 0, start the sync | `00` |
+| 4 | notification 1, stop the sync, with field 1 = 1: completed, or 0: not completed | `01 08 01` or `01 08 00` |
+| 5 | notification 9, close the session | `09` |
+
+**Notification 2 resets the watch.** A Grit X Pro was sent message 4 with 0, then with 1 after a later copy. What
+either of them changes for the next sync with Polar Flow is not known. According to Polar's documentation, the watch writes the
+activity of the day to its files at midnight, when the USB cable is connected, or when a sync starts.
+
 ## Files
 
 | Path | Content |

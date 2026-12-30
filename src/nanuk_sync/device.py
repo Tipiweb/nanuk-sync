@@ -22,7 +22,8 @@ A message ends with an extra zero byte, which counts in the payload length.
 Each packet flagged "more" is acknowledged with its number.
 
 On macOS, macos.py finds the devices and opens them; the protocol code in
-this module is shared, only the transports differ.
+this module is shared, only the transports differ. bluetooth.py does the same
+for recent watches over Bluetooth, on Linux and for reading only.
 """
 
 from __future__ import annotations
@@ -116,6 +117,7 @@ class Port:
     product: str
     serial: str
     hid: bool = False
+    bluetooth: bool = False
 
 
 def _sysfs(path: str) -> str:
@@ -152,6 +154,8 @@ def find_ports() -> list[Port]:
 
 class _Link:
     """An open device, with time limits."""
+
+    completed = False  # whether all that was wanted is done, for a device that is told so at the end
 
     def __init__(self, timeout: float):
         self.timeout = timeout
@@ -325,8 +329,12 @@ class _HidLink(_FileLink):
 
 
 class Watch:
-    def __init__(self, path: str, hid: bool = False, timeout: float = 10.0):
-        if sys.platform == "darwin":
+    def __init__(self, path: str, hid: bool = False, timeout: float = 10.0, bluetooth: bool = False):
+        if bluetooth:
+            from . import bluetooth as ble
+
+            self._link = ble.open_link(path)
+        elif sys.platform == "darwin":
             from . import macos
 
             self._link = macos.open_link(path, hid, timeout)
@@ -340,7 +348,8 @@ class Watch:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, error, *_) -> None:
+        self._link.completed = error is None
         self.close()
 
     def close(self) -> None:

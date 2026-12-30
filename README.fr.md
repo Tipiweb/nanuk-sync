@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Votre montre Polar en USB, sous Linux et macOS, sans compte Polar et sans cloud. Nanuk, c'est l'ours polaire en
+Votre montre Polar en USB, sous Linux et macOS (et en Bluetooth sous Linux, expérimental), sans compte Polar et sans cloud. Nanuk, c'est l'ours polaire en
 inuktitut.
 
 - copier les séances, le sommeil, l'activité et la récupération depuis la montre
@@ -55,6 +55,7 @@ Pour installer la version en cours de développement : `uv tool install git+http
 ```sh
 nanuk web                       # ouvre l'application web
 nanuk sync                      # copie les nouvelles données, corrige l'heure si besoin
+nanuk sync --bluetooth          # copie sans câble depuis une montre associée (Linux, expérimental)
 nanuk auto                      # copie tout seul, chaque fois que la montre est branchée
 nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
@@ -90,6 +91,24 @@ six heures ; une montre occupée ou débranchée est réessayée plus tard, et u
 copie quand c'est simple. `nanuk auto --install` la lance à l'ouverture de session, et `nanuk auto --uninstall`
 enlève cela. Pendant que la copie automatique tourne, l'application web ne peut pas utiliser la montre, et
 réciproquement : un port est ouvert de façon exclusive.
+
+### Bluetooth
+
+Sous Linux, `nanuk sync --bluetooth` copie sans câble depuis une montre récente, dans le même dossier qu'en USB.
+Associez d'abord la montre : fermez Polar Flow sur le téléphone et coupez son Bluetooth, choisissez *Associer et
+synchroniser téléphone* sur la montre, puis la montre dans les réglages Bluetooth de l'ordinateur.
+
+- Nanuk annonce une synchronisation à la montre, comme Polar Flow, puis ne fait que lire : l'heure, les réglages et les
+  itinéraires demandent toujours le câble, et `nanuk auto` et l'application web passent par l'USB.
+- Si la montre est injoignable, ouvrez de nouveau *Associer et synchroniser téléphone*.
+- Si la connexion est perdue, les fichiers déjà copiés sont gardés, et la copie suivante ne relit pas les jours passés.
+- La première copie parcourt tous les jours de la montre et prend plusieurs minutes. Les suivantes, en Bluetooth, ne
+  regardent que les derniers jours, ceux qui manquent sur l'ordinateur et les fichiers qui ont grandi.
+- La journée en cours peut être incomplète. Une copie suivante la complète.
+
+**Expérimental** : une Grit X Pro a donné tous ses fichiers, 305 jours et 5,8 Mo, en moins de sept minutes, et les jours
+passés étaient les mêmes qu'en USB. La copie suivante a pris 37 secondes. Aucune autre montre n'a été essayée. On ne
+sait pas si cela change ce que Polar Flow copie ensuite.
 
 ### Changer des réglages
 

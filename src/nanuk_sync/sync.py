@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import data
@@ -16,6 +18,13 @@ from .i18n import t
 SKIP = ("/SYS/",)
 
 HISTORY = re.compile(r"^/U/0/(\d{8})/")
+
+# In the device's folder: the days before this one were copied when they were over.
+SETTLED_FILE = "settled.json"
+
+# A quick copy trusts the size of the files outside day folders above this one: logs and
+# continuous heart rate, a megabyte that would be read again each time. Settings are smaller.
+QUICK_LIMIT = 4096  # bytes
 
 
 @dataclass
@@ -32,13 +41,34 @@ def _local(root: Path, remote: str) -> Path:
     return path
 
 
-def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda path: None) -> Report:
+def _replace(path: Path, content: bytes) -> None:
+    # A unique partial name: another process may be copying at the same time.
+    handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+    with os.fdopen(handle, "wb") as f:
+        f.write(content)
+    Path(name).replace(path)
+
+
+def _settled(root: Path) -> str:
+    """The day, as YYYYMMDD, before which the copied days are complete; empty if not known."""
+    try:
+        day = json.loads((root / SETTLED_FILE).read_text("utf-8"))["before"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""  # then every day is looked at again: slower, never wrong
+    return day if isinstance(day, str) and re.fullmatch(r"\d{8}", day) else ""
+
+
+def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda path: None, quick: bool = False) -> Report:
     """Copy new files. Files that are gone from the watch are kept locally.
 
     A file in a past day's folder is skipped when its size has not changed;
     the last days and files outside day folders are always read again, because
     their content can change without changing size. Day folders before the
     start date are not copied, and nothing is ever deleted.
+
+    A quick copy, for a slow link, does not even list the past days that an
+    earlier copy went through to its end when they were already over, and does
+    not read a large file outside day folders again when its size is the same.
     """
     root.mkdir(parents=True, exist_ok=True, mode=0o700)  # health data: owner only
     report = Report()
@@ -54,6 +84,7 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
     # A flat battery can reset the clock to 2015: the last days listed count
     # as recent too, whatever their date.
     recent = {*sorted(seen)[-3:], *seen[-3:]}
+    settled = _settled(root) if quick and not everything else ""
 
     def visit(directory: str) -> None:
         try:
@@ -67,14 +98,18 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
             remote = directory + entry.name
             if entry.is_dir:
                 # A day folder before the start date is neither copied nor deleted.
-                if stamp and (day := HISTORY.match(remote)) and day[1] < stamp:
+                day = HISTORY.match(remote)
+                if stamp and day and day[1] < stamp:
+                    continue
+                if day and day[1] < settled and day[1] not in recent and _local(root, remote).is_dir():
                     continue
                 if everything or remote not in SKIP:
                     visit(remote)
                 continue
             local = _local(root, remote)
             day = HISTORY.match(remote)
-            if day and day[1] not in recent and local.exists() and local.stat().st_size == entry.size:
+            past = day[1] not in recent if day else quick and not everything and entry.size > QUICK_LIMIT
+            if past and local.exists() and local.stat().st_size == entry.size:
                 report.unchanged += 1
                 continue
             progress(remote)
@@ -89,12 +124,12 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
                 report.unchanged += 1
                 continue
             local.parent.mkdir(parents=True, exist_ok=True)
-            # A unique partial name: another process may be copying at the same time.
-            handle, name = tempfile.mkstemp(prefix=local.name + ".", suffix=".part", dir=local.parent)
-            with os.fdopen(handle, "wb") as f:
-                f.write(content)
-            Path(name).replace(local)
+            _replace(local, content)
             report.copied.append(remote)
 
     visit("/")
+    if seen and not any(HISTORY.match(path) for path in report.refused):
+        # Not later than the computer's own date: a watch once set to 2100 has days of that year.
+        before = min(sorted(seen)[-3:][0], f"{date.today() - timedelta(days=2):%Y%m%d}")
+        _replace(root / SETTLED_FILE, json.dumps({"before": before}).encode() + b"\n")
     return report
