@@ -29,27 +29,21 @@ In English and French. Written in Python (3.11+), with no dependencies.
 
 ## Install
 
-On Linux:
+**On a Mac**, follow the [step-by-step guide](docs/mac.md): two lines to copy, even if you have never opened the Terminal.
+
+**On Linux**, with [uv](https://docs.astral.sh/uv/getting-started/installation/) (or `pipx install` with the same address):
 
 ```sh
-git clone https://github.com/Tipiweb/nanuk-sync.git
-cd nanuk-sync
-pipx install .
-sudo cp udev/70-nanuk-sync.rules /etc/udev/rules.d/
+uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
+curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/70-nanuk-sync.rules
+sudo cp 70-nanuk-sync.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 ```
 
 Then plug the watch in again. The udev rule gives you access to the watch and keeps ModemManager from talking to it.
 
-On a Mac, with Python 3.11 or later (from [python.org](https://www.python.org/downloads/) or `brew install python`):
-
-```sh
-git clone https://github.com/Tipiweb/nanuk-sync.git
-cd nanuk-sync
-pipx install .
-```
-
-There is no udev rule to install on a Mac. The macOS version has not been tried with a real device yet.
+To install the version in development: `uv tool install git+https://github.com/Tipiweb/nanuk-sync`.
+`uv tool uninstall nanuk-sync` removes the program and leaves your data.
 
 ## Use
 
@@ -62,7 +56,7 @@ nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
 nanuk advice                    # compare the last days with recommendations and your past
 nanuk records
-nanuk report              # sum up the week next to the previous one (--month for the month)
+nanuk report                    # sum up the week next to the previous one (--month for the month)
 nanuk backup                    # save all the copied data in one file
 nanuk start-date 2026-12-31     # ignore the days before this date (nothing is deleted)
 nanuk settings                  # show the settings and their possible values
@@ -161,8 +155,8 @@ longer, and other devices are untested.
 Do you have another model? Please [report it](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), whether it works
 or not.
 
-The tests above were made on Linux. On macOS, no device has been tried yet: the serial and HID code is new and has
-only been tested against simulations.
+The tests above were made on Linux. On macOS, no watch has been tried yet: looking for devices is checked on
+real Macs, the rest only against simulations.
 
 ## Contributing
 

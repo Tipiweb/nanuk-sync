@@ -16,6 +16,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__, backup, cli, data, encryption, i18n, report, settings, trends, wire
@@ -345,9 +346,17 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, t("error.not_found"))
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer looks up the name of this computer here, which can take more
+        # than half a minute on a Mac before the address is shown. We do not need it.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make_server(app: App, http_port: int) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"app": app})
-    server = ThreadingHTTPServer(("127.0.0.1", http_port), handler)
+    server = Server(("127.0.0.1", http_port), handler)
     server.daemon_threads = True
     return server
 

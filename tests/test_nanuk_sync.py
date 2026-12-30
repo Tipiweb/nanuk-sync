@@ -830,6 +830,13 @@ class WebTest(Base):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.cookie = f"nanuk-sync-{self.server.server_port}={self.app.token}"
 
+    def test_starting_does_not_ask_the_network_for_a_name(self):
+        # That question took more than half a minute on a Mac.
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("asked")):
+            server = make_server(self.app, 0)
+        server.server_close()
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+
     def request(self, method, path, body=None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         self.addCleanup(connection.close)

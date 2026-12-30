@@ -48,6 +48,23 @@ jobs:
         run: python -X faulthandler tools/check_macos.py
         env:
           PYTHONPATH: src
+      - name: The steps of docs/mac.md work, and the start at login with the real launchctl
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv build -q --wheel -o dist .
+          uv tool install dist/*.whl
+          cd /
+          nanuk web --no-browser > "$RUNNER_TEMP/address.txt" &
+          for _ in $(seq 30); do [ -s "$RUNNER_TEMP/address.txt" ] && break; sleep 1; done
+          curl -sfL -c "$RUNNER_TEMP/c" -b "$RUNNER_TEMP/c" "$(head -1 "$RUNNER_TEMP/address.txt")" | grep "Nanuk Sync"
+          kill %1
+          nanuk auto --install
+          nanuk auto --install  # a second time must work too
+          sleep 5
+          launchctl list | grep "^[0-9].*nanuk-sync-auto"  # a number: it is running
+          nanuk auto --uninstall
+          ! launchctl list | grep nanuk-sync-auto
 
   package:
     runs-on: ubuntu-latest

@@ -2,7 +2,7 @@
 
 This project follows [semantic versioning](https://semver.org). Before 1.0, anything may change.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-30)
 
 First version.
 
@@ -26,6 +26,6 @@ First version.
 - Import of a GPX file as a route on the watches that support it, with the commands `routes`,
   `import-route`, `export-route` and `remove-route` (experimental: the watch accepts the files,
   but that it shows the new route is not confirmed yet)
-- English and French
+- English and French, with a step-by-step guide for the Mac
 - macOS support: serial watches through ioreg and /dev/cu.usbmodem*, older HID devices through IOKit; folders under
-  ~/Library/Application Support. Not yet tried with a real device
+  ~/Library/Application Support. Not yet tried with a real watch

@@ -31,28 +31,21 @@ En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépend
 
 ## Installer
 
-Sous Linux :
+**Sur un Mac**, suivez le [guide pas à pas](docs/mac.fr.md) : deux lignes à copier, même sans jamais avoir ouvert le Terminal.
+
+**Sous Linux**, avec [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou `pipx install` avec la même adresse) :
 
 ```sh
-git clone https://github.com/Tipiweb/nanuk-sync.git
-cd nanuk-sync
-pipx install .
-sudo cp udev/70-nanuk-sync.rules /etc/udev/rules.d/
+uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
+curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/70-nanuk-sync.rules
+sudo cp 70-nanuk-sync.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 ```
 
 Rebranchez ensuite la montre. La règle udev vous donne accès à la montre et empêche ModemManager de lui parler.
 
-Sur un Mac, avec Python 3.11 ou plus récent (depuis [python.org](https://www.python.org/downloads/) ou
-`brew install python`) :
-
-```sh
-git clone https://github.com/Tipiweb/nanuk-sync.git
-cd nanuk-sync
-pipx install .
-```
-
-Aucune règle udev à installer sur un Mac. La version macOS n'a pas encore été essayée avec une vraie montre.
+Pour installer la version en cours de développement : `uv tool install git+https://github.com/Tipiweb/nanuk-sync`.
+`uv tool uninstall nanuk-sync` désinstalle le programme et laisse vos données.
 
 ## Utiliser
 
@@ -65,7 +58,7 @@ nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
 nanuk records
-nanuk report              # résume la semaine à côté de la précédente (--month pour le mois)
+nanuk report                    # résume la semaine à côté de la précédente (--month pour le mois)
 nanuk backup                    # sauvegarde toutes les données copiées dans un fichier
 nanuk start-date 2026-12-31     # ignore les jours avant cette date (rien n'est supprimé)
 nanuk settings                  # affiche les réglages et leurs valeurs possibles
@@ -165,8 +158,8 @@ minutes plus long, et les autres appareils ne sont pas testés.
 Vous avez un autre modèle ? [Signalez-le](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), que cela marche ou
 non.
 
-Les tests ci-dessus ont été faits sous Linux. Sur macOS, aucune montre n'a encore été essayée : le code série et HID
-est nouveau et n'a été testé que contre des simulations.
+Les tests ci-dessus ont été faits sous Linux. Sur macOS, aucune montre n'a encore été essayée : la recherche des appareils
+est vérifiée sur de vrais Mac, le reste seulement contre des simulations.
 
 ## Contribuer
 
