@@ -135,7 +135,10 @@ class FakeWatch:
     def _take(self, size):
         data = b""
         while len(data) < size:
-            data += os.read(self.master, size - len(data))
+            chunk = os.read(self.master, size - len(data))
+            if not chunk:
+                raise OSError("closed")  # macOS returns nothing here, where Linux raises EIO
+            data += chunk
         return data
 
     def _frame(self):
