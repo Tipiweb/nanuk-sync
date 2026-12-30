@@ -523,10 +523,103 @@ function showSleep(view) {
   table(details, columns, nights.toReversed());
 }
 
+// The heart rate over a day, in 5-minute slots, with the expected range when it was asked for.
+function heartChart(card, title, day, range) {
+  const { values } = day, known = values.filter(v => v != null);
+  const seen = [...known, ...(range ? [...range.low, ...range.high].filter(v => v != null) : [])];
+  const W = innerWidthOf(card), H = 220, left = 40, marks = ticks(Math.min(...seen), Math.max(...seen));
+  const low = marks[0], high = marks.at(-1), at = i => hhmm(i * 5);
+  const x = i => left + i / values.length * (W - left - 6), y = v => H - 24 - (v - low) / (high - low) * (H - 34);
+  const root = frame(card, title, W, H, marks, y, left);
+  const step = W < 560 ? 6 : 3;
+  for (let h = 0; h <= 24; h += step) svg(root, "text", { x: x(h * 12), y: H - 6, "text-anchor": h ? h === 24 ? "end" : "middle" : "start" }, h === 24 ? "24:00" : at(h * 12));
+  if (range) {
+    let from = 0;
+    while (from < values.length) {
+      if (range.low[from] == null) { from++; continue; }
+      let to = from;
+      while (to + 1 < values.length && range.low[to + 1] != null) to++;
+      const slots = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      const point = (i, v) => `${x(i + .5).toFixed(1)} ${y(v).toFixed(1)}`;
+      svg(root, "path", { class: "range", d: `M${[...slots.map(i => point(i, range.high[i])), ...slots.reverse().map(i => point(i, range.low[i]))].join("L")}Z` });
+      from = to + 1;
+    }
+  }
+  // One missing slot is bridged; a longer gap stays a gap, and a value alone is a dot.
+  let d = "", before = null;
+  values.forEach((v, i) => {
+    if (v == null) return;
+    const joined = before != null && i - before <= 2;
+    d += `${joined ? "L" : "M"}${x(i + .5).toFixed(1)} ${y(v).toFixed(1)}`;
+    if (!joined && values[i + 1] == null && values[i + 2] == null) svg(root, "circle", { cx: x(i + .5), cy: y(v), r: 2, class: "f1" });
+    before = i;
+  });
+  svg(root, "path", { d, class: "line" });
+  const cross = svg(root, "line", { y1: 8, y2: H - 24, class: "cross", visibility: "hidden" });
+  root.addEventListener("pointermove", e => {
+    const box = root.getBoundingClientRect();
+    const i = Math.min(values.length - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width * W - left) / (W - left - 6) * values.length)));
+    cross.setAttribute("x1", x(i + .5)); cross.setAttribute("x2", x(i + .5)); cross.setAttribute("visibility", "visible");
+    const rows = [[values[i] == null ? "–" : `${number(values[i])} bpm`, t("web.heart_measured")]];
+    if (range?.low[i] != null) rows.push([t("web.heart_range", { low: number(range.low[i]), high: number(range.high[i]) }), t("web.heart_expected")]);
+    tip(e.clientX, e.clientY, `${at(i)} – ${at(i + 1)}`, rows);
+  });
+  root.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+}
+
+async function heartCard(view) {
+  const mine = request, found = await api(`${base()}/heart`);
+  if (mine !== request || !found.days.length) return;
+  const card = add(null, "section", { className: "card" });
+  const head = add(card, "div", { className: "row spread" }), title = add(head, "h3");
+  const list = add(head, "select", { className: "heart-day", "aria-label": t("web.heart_choose") });
+  found.days.forEach(d => add(list, "option", { value: d.date, textContent: `${fullDay(d.date)} · ${number(d.known / 12)} h` }));
+  const body = add(card, "div");
+  const pick = async date => {
+    list.value = date;
+    title.textContent = t("web.heart_title", { day: fullDay(date) });
+    let day;
+    try { day = await api(`${base()}/heart/${date}`); } catch (e) { return say(e.message, true); }
+    const here = () => mine === request && list.value === date;
+    if (!here()) return;
+    body.replaceChildren();
+    const tiles = add(body, "dl", { className: "tiles" });
+    tile(tiles, t("web.heart_lowest"), day.low ? `${number(day.low.value)} bpm` : "–", day.low?.time);
+    tile(tiles, t("web.heart_highest"), day.high ? `${number(day.high.value)} bpm` : "–", day.high?.time);
+    tile(tiles, t("web.heart_measured"), t("web.heart_hours", { hours: number(day.known / 12) }));
+    const chart = add(body, "div");
+    if (day.known) heartChart(chart, title.textContent, day);
+    add(body, "p", { className: "muted small", textContent: t("web.heart_note") });
+    if (!found.expected || !day.known) return;
+    const ask = add(body, "button", { type: "button", textContent: t("web.heart_show_expected") });
+    const said = add(body, "p", { className: "muted small", role: "status" });
+    ask.onclick = async () => {
+      ask.disabled = true;
+      said.textContent = t("web.heart_computing");
+      let range;
+      try { range = await api(`${base()}/heart/${date}/expected`); } catch (e) {
+        ask.disabled = false;
+        said.textContent = e.message;
+        return;
+      }
+      if (!here()) return;
+      ask.remove();
+      if (!range.compared) { said.textContent = t("web.heart_not_enough"); return; }
+      chart.replaceChildren();
+      heartChart(chart, title.textContent, day, range);
+      said.textContent = t("web.heart_inside", { n: number(range.inside), compared: number(range.compared) });
+    };
+  };
+  list.onchange = () => pick(list.value);
+  view.prepend(card);
+  await pick((found.days.find(d => d.known >= 12) ?? found.days[0]).date);
+}
+
 const WORN = 600; // same as in trends.py
-function showActivity(view) {
+async function showActivity(view) {
+  await heartCard(view);
   const moved = history.days.filter(d => d.steps || d.worn_minutes);
-  if (!moved.length) return empty(view, "web.empty");
+  if (!moved.length) return view.children.length || empty(view, "web.empty");
   rangePicker(view, box => {
     const list = slots(moved);
     // Averages leave out days when the watch was hardly worn; a single day shows what there is.

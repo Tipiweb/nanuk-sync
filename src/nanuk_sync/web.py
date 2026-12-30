@@ -19,7 +19,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, ask, backup, cli, data, encryption, i18n, report, settings, trends, wire
+from . import __version__, ask, backup, cli, data, encryption, heart, i18n, report, settings, trends, wire
 from .device import DeviceError
 from .export import FORMATS
 from .i18n import t
@@ -137,6 +137,16 @@ class App:
 
     def night(self, serial: str, day: str) -> dict | None:
         return data.night(data.device_dir(self.root, serial), day)
+
+    def heart(self, serial: str) -> dict:
+        root = data.device_dir(self.root, serial)
+        return {"days": heart.days(heart.slots(root)), "expected": heart.forecaster() is not None}
+
+    def heart_day(self, serial: str, day: str) -> dict:
+        return heart.day(heart.slots(data.device_dir(self.root, serial)), data.parse_start(day))
+
+    def heart_expected(self, serial: str, day: str) -> dict:
+        return heart.expected(heart.slots(data.device_dir(self.root, serial)), data.parse_start(day))
 
     def start_date(self, serial: str, change=None) -> dict:
         root = data.device_dir(self.root, serial)
@@ -314,6 +324,12 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.report, m[1], parse_qs(url.query))
         elif m := re.fullmatch(r"/api/([^/]+)/night/([\d-]+)", path):
             self._run(self.app.night, m[1], m[2])
+        elif m := re.fullmatch(r"/api/([^/]+)/heart", path):
+            self._run(self.app.heart, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/heart/([\d-]+)", path):
+            self._run(self.app.heart_day, m[1], m[2])
+        elif m := re.fullmatch(r"/api/([^/]+)/heart/([\d-]+)/expected", path):
+            self._run(self.app.heart_expected, m[1], m[2])
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
             self._run(self.app.start_date, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):

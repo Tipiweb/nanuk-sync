@@ -4,6 +4,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- The heart rate over a day, from what the watch measures by itself: `nanuk heart` and the *Activity* tab. Optionally, the
+  range that a separately installed forecasting model expected
 - Questions about your data to an AI model that runs on your computer with Ollama: `nanuk ask` and the *Questions* tab.
   Nothing leaves the computer, and models that run elsewhere are refused
 - What is unusual for you: sleep, bedtime, night heart rate, variability and steps compared with your own past, in

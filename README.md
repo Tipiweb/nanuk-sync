@@ -10,6 +10,7 @@ bear in Inuktitut.
 - follow your sleep, night heart rate and its variability, activity, heart rate zones and records over weeks or months
 - sum up a calendar week or month next to the previous one, in the terminal or on a printable page
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
+- see your heart rate over a whole day, from what the watch [measures by itself](docs/heart.md)
 - see what is unusual for you, compared with your own past
 - ask questions about your data to an AI that runs [on your computer](docs/ask.md) (optional, with Ollama)
 - keep everything in one verified backup file
@@ -56,6 +57,7 @@ nanuk auto                      # copy by itself, each time the watch is plugged
 nanuk sessions                  # list sessions
 nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
+nanuk heart                     # heart rate over the last day measured
 nanuk advice                    # compare the last days with recommendations and your past
 nanuk ask "Do I sleep enough?"   # ask a local AI model (--facts shows what it gets)
 nanuk records

@@ -9,6 +9,8 @@
 | `auto.py` | `nanuk auto`: copies by itself when a watch is plugged in, and starts at login |
 | `data.py` | turns the copied files into sessions, points, days and nights |
 | `trends.py` | averages, records and [advice](advice.md) |
+| `heart.py` | the heart rate over a day, and the [expected range](heart.md) of an optional, separate model |
+| `timestral_run.py` | run by that separate Python, never imported |
 | `ask.py` | an allowlisted data summary and questions to Ollama on this computer only; [limits](ask.md) |
 | `report.py` | a summary of a calendar week or month, next to the previous one |
 | `backup.py` | one verified file with everything, and its return |
@@ -44,6 +46,9 @@
   `127.0.0.1:11434`, never through a proxy or redirect. Cloud, removed and unknown models are refused, with the local
   list checked again before the chat request. Nanuk Sync keeps no question or answer, and the web app holds no device
   lock while the model thinks.
+
+- **Heavy models stay outside Nanuk.** PyTorch and Timestral are never dependencies: `heart.py` starts a separate Python that the
+  person installed, passes numbers without dates through a pipe, and checks the answer. Without it, only the range is missing.
 
 ## Where data is kept
 
