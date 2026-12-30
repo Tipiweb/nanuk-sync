@@ -12,6 +12,7 @@ inuktitut.
 - résumer une semaine ou un mois calendaire à côté du précédent, dans le terminal ou sur une page imprimable
 - recevoir des conseils sur le sommeil, la récupération et l'activité, avec
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
+- voir votre cœur au fil d'une journée, d'après ce que la montre [mesure toute seule](docs/heart.md)
 - voir ce qui est inhabituel pour vous, d'après votre propre passé
 - poser des questions sur vos données à une IA qui tourne [sur votre ordinateur](docs/ask.md) (en option, avec Ollama)
 - tout garder dans un seul fichier de sauvegarde vérifié
@@ -59,6 +60,7 @@ nanuk auto                      # copie tout seul, chaque fois que la montre est
 nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
+nanuk heart                     # fréquence cardiaque au fil du dernier jour mesuré
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
 nanuk ask "Est-ce que je dors assez ?"   # interroge une IA locale (--facts montre ce qu'elle reçoit)
 nanuk records

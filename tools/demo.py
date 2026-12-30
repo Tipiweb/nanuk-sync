@@ -67,6 +67,23 @@ def sleep(rng, day):
     return wire.serialize([*times, *(wire.message(5, [wire.uint(1, a), wire.uint(2, s)]) for a, s in phases)])
 
 
+def heart(rng, day, rest):
+    """One heart rate every five minutes, higher in the daytime, with the watch off for a while."""
+    off = rng.randrange(8, 20)
+    fields = [wire.message(1, date(day.year, day.month, day.day))]
+    for minute in range(rng.randrange(5), 24 * 60, 5):
+        hour = minute / 60
+        if hour >= 23 or hour < 6.5:
+            bpm = rng.gauss(rest, 2)
+        elif off <= hour < off + 1.5:
+            continue
+        else:
+            bpm = rest + 18 + 8 * math.sin(hour) + 35 * math.exp(-((hour - 17.5) ** 2)) + rng.gauss(0, 5)
+        moment = wire.message(2, clock(minute // 60, minute % 60, rng.randrange(60)))
+        fields.append(wire.message(2, [wire.uint(1, 3), moment, packed(3, [round(bpm)])]))
+    return wire.serialize(fields)
+
+
 def classes(rng, day, steps):
     """One day of activity classes, as a band without sleep stages writes them: midnight to midnight."""
     wake = rng.randrange(380, 450)
@@ -147,6 +164,8 @@ def watch_files(rng, today):
         tired = 5 if ago < 7 else 0
         beat = 60000 // round(rng.gauss(51 + 2 * math.sin(ago / 30) + tired, 1.5))
         variability = round(rng.gauss(62 - 5 * math.sin(ago / 30) - 3 * tired, 5))
+        if ago < 30:
+            files[f"{folder}/NR/AUTOS.BPB"] = heart(rng, day, 60000 / beat)
         files[f"{folder}/NR/NR.BPB"] = wire.serialize([wire.uint(8, beat), wire.uint(9, variability)])
     plan = (
         (1, 1, 42, 10.8, 152),

@@ -91,6 +91,7 @@ svg { display: block; width: 100%; overflow: visible; }
 svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .gridline { stroke: var(--grid); }
 .baseline, .cross { stroke: var(--axis); }
+.range { fill: var(--s1); opacity: .18; stroke: none; }
 .line { fill: none; stroke: var(--s1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .dot { fill: var(--s1); stroke: var(--surface); stroke-width: 2; }
 .end { fill: var(--surface); stroke: var(--s1); stroke-width: 2; }
@@ -120,7 +121,7 @@ input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }
 .ask-question { display: block; width: 100%; max-width: none; margin: 8px 0 12px; resize: vertical; }
-.ask-model { max-width: none; }
+.ask-model, .heart-day { max-width: none; }
 .ask-answer, .ask-facts { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-facts { font: inherit; }
 .ask-received { margin-top: 16px; }

@@ -11,7 +11,7 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, ask, backup, bluetooth, data, encryption, i18n, report, routes, settings, trends, wire
+from . import __version__, ask, backup, bluetooth, data, encryption, heart, i18n, report, routes, settings, trends, wire
 from .device import DeviceError, Port, Watch, find_ports
 from .export import FORMATS
 from .i18n import t
@@ -190,6 +190,41 @@ def cmd_days(args) -> None:
     writer.writerow(names)
     for day in data.days(copied_dir(args)):
         writer.writerow(getattr(day, name) for name in names)
+
+
+def cmd_heart(args) -> None:
+    known = heart.slots(copied_dir(args))
+    days = heart.days(known)
+    if not days:
+        raise ValueError(t("error.heart_none"))
+    # Without a date: the last day with at least an hour of measurements.
+    last = next((d["date"] for d in days if d["known"] >= heart.HOUR), days[0]["date"])
+    wanted = data.parse_start(args.day or last)
+    found = heart.day(known, wanted)
+    if not found["known"]:
+        shown = ", ".join(d["date"] for d in days[:5])
+        raise ValueError(t("error.heart_no_day", day=wanted.isoformat(), days=shown))
+    expected = heart.expected(known, wanted) if args.expected else None
+    print(t("web.heart_title", day=wanted.isoformat()))
+    for hour in range(24):
+        part = slice(hour * heart.HOUR, (hour + 1) * heart.HOUR)
+        values = [v for v in found["values"][part] if v is not None]
+        if not values:
+            continue
+        line = f"{hour:02d}:00  {t('web.heart_range', low=min(values), high=max(values))}"
+        if expected and expected["low"][part.start] is not None:
+            line += "  " + t(
+                "web.heart_hour_expected", low=min(expected["low"][part]), high=max(expected["high"][part])
+            )
+        print(line)
+    low, high = found["low"], found["high"]
+    print(t("web.heart_extremes", low=low["value"], low_time=low["time"], high=high["value"], high_time=high["time"]))
+    print(t("web.heart_known", hours=f"{found['known'] / heart.HOUR:.0f}"))
+    if expected:
+        if expected["compared"]:
+            print(t("web.heart_inside", n=expected["inside"], compared=expected["compared"]))
+        else:
+            print(t("web.heart_not_enough"))
 
 
 def start_dir(args) -> Path:
@@ -626,6 +661,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("-f", "--format", choices=FORMATS, default="gpx", help=t("cli.help.format"))
     c.add_argument("-o", "--output", type=Path, default=Path("."), help=t("cli.help.output"))
     command("days", cmd_days)
+    c = command("heart", cmd_heart)
+    c.add_argument("day", nargs="?", metavar=t("cli.date"), help=t("cli.help.heart_day"))
+    c.add_argument("--expected", action="store_true", help=t("cli.help.heart_expected"))
     # Written out: the text check must see the help key as a plain string.
     c = sub.add_parser("start-date", help=t("cli.help.start_date"), description=t("cli.help.start_date"))
     c.set_defaults(function=cmd_start_date)

@@ -97,6 +97,7 @@ activity of the day to its files at midnight, when the USB cable is connected, o
 | `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute (field 5) and activity classes (field 7); one file for each start of the watch |
 | `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases; absent on devices such as the Loop 2, which write activity classes only |
 | `/U/0/<day>/NR/NR.BPB` | overnight recovery |
+| `/U/0/<day>/NR/AUTOS.BPB`, `/U/0/AUTOS/AUTOS<nnn>.BPB` | heart rate the watch measures by itself; [below](#automatic-heart-rate) |
 | `/U/0/<day>/E/<time>/TSESS.BPB` | summary of a session |
 | `/U/0/<day>/E/<time>/00/` | one exercise: `BASE`, `SPORT`, `STATS`, `ZONES`, `LAPS`, `SAMPLES` and `ROUTE` |
 | `/U/0/ROUTES/<n>/PROUTE.BPB` | a route: name, length, first point, one message per point |
@@ -139,6 +140,19 @@ After the import the watch answered 202 (busy) to every folder listing, while th
 still answered. It answered again hours later, then was busy once more just before it was unplugged. The cause is not known.
 
 `.GZB` files are the same messages compressed with gzip.
+
+## Automatic heart rate
+
+Found by comparing files of one Grit X Pro with its night summaries. Each file covers the day in field 1; the numbered files hold
+the last days in more detail. Fields 2 and 3 repeat, and both begin with a trigger type (1) and a local time (2: hour, minute,
+second, millisecond).
+
+- Field 2: heart rates in field 3 (packed), one value alone or one a second, up to 900. 0 means that none was found.
+- Field 3: a message with intervals between beats. Its field 1 holds their lengths in ms, field 2 an error estimate in ms, both
+  zigzag encoded as differences from the previous one. Field 3 is the state of each interval: bit 0 seems to be skin contact, bit 1
+  movement. Fields 2 and 3 are only in the numbered files and in some of the others.
+
+A watch that stopped during a write leaves a file cut in its last entry; the entries before are good.
 
 ## Activity classes
 
