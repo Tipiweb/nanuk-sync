@@ -10,10 +10,22 @@ For someone who has never opened the Terminal. Allow ten minutes the first time.
 
 ## 1. Install
 
-Open the **Terminal**: ⌘ + Space, type `Terminal`, then Return. Copy these lines into it one after the other, with Return
-after each.
+Open the **Terminal**: ⌘ + Space, type `Terminal`, then Return. Copy the lines below into it one after the other, with Return
+after each. One of the two ways is enough.
 
-The first one installs [uv](https://docs.astral.sh/uv/), a free tool that takes care of Python for you:
+### With Homebrew
+
+If you already use [Homebrew](https://brew.sh), on a Mac with an Apple chip, one line does it:
+
+```sh
+brew install tipiweb/tap/nanuk-sync
+```
+
+On an older Mac with an Intel chip, take the other way: Homebrew has no ready-made Python for it any more.
+
+### Without Homebrew
+
+The first line installs [uv](https://docs.astral.sh/uv/), a free tool that takes care of Python for you:
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -77,7 +89,10 @@ use the watch at the same moment: if one says that it is busy, try again a littl
 It stays on this Mac, in `~/Library/Application Support/nanuk-sync`, and is sent nowhere. `nanuk backup` puts it in one backup
 file.
 
-To uninstall: `nanuk auto --uninstall`, then `uv tool uninstall nanuk-sync`. Your copied data stays; delete its folder if you
+To update: `brew upgrade nanuk-sync`, or the install line of the new version with uv.
+
+To uninstall: `nanuk auto --uninstall`, then `brew uninstall nanuk-sync` or `uv tool uninstall nanuk-sync`, the way you
+installed it. Your copied data stays; delete its folder if you
 no longer want it.
 
 ## If it does not work

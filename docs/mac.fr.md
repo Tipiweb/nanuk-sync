@@ -10,10 +10,22 @@ Pour une personne qui n'a jamais ouvert le Terminal. Comptez dix minutes la prem
 
 ## 1. Installer
 
-Ouvrez le **Terminal** : ⌘ + Espace, tapez `Terminal`, puis Entrée. Copiez-y ces lignes l'une après l'autre, avec Entrée
-après chacune.
+Ouvrez le **Terminal** : ⌘ + Espace, tapez `Terminal`, puis Entrée. Copiez-y les lignes ci-dessous l'une après l'autre, avec
+Entrée après chacune. Une seule des deux façons suffit.
 
-La première installe [uv](https://docs.astral.sh/uv/), un outil libre qui s'occupe de Python à votre place :
+### Avec Homebrew
+
+Si vous utilisez déjà [Homebrew](https://brew.sh/fr/), sur un Mac à puce Apple, une ligne suffit :
+
+```sh
+brew install tipiweb/tap/nanuk-sync
+```
+
+Sur un Mac plus ancien à puce Intel, prenez l'autre façon : Homebrew n'a plus de Python tout prêt pour lui.
+
+### Sans Homebrew
+
+La première ligne installe [uv](https://docs.astral.sh/uv/), un outil libre qui s'occupe de Python à votre place :
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -77,7 +89,10 @@ automatique ne peuvent pas utiliser la montre au même moment : si l'une dit qu'
 Elles restent sur ce Mac, dans `~/Library/Application Support/nanuk-sync`, et ne sont envoyées nulle part. `nanuk backup`
 les met dans un seul fichier de sauvegarde.
 
-Pour désinstaller : `nanuk auto --uninstall`, puis `uv tool uninstall nanuk-sync`. Vos données copiées restent ; supprimez
+Pour mettre à jour : `brew upgrade nanuk-sync`, ou avec uv la ligne d'installation de la nouvelle version.
+
+Pour désinstaller : `nanuk auto --uninstall`, puis `brew uninstall nanuk-sync` ou `uv tool uninstall nanuk-sync`, selon la
+façon dont vous l'avez installé. Vos données copiées restent ; supprimez
 leur dossier si vous n'en voulez plus.
 
 ## Si ça ne marche pas

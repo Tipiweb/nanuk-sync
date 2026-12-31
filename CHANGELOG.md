@@ -6,6 +6,7 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 - An online demo of the web app with invented data: https://tipiweb.github.io/nanuk-sync/
 - The list of the tested watches, with what was checked on each and how to try another one ([docs/watches.md](docs/watches.md))
+- Install on a Mac with one line, with Homebrew: `brew install tipiweb/tap/nanuk-sync`
 - The form to report a device on GitHub, which had a syntax error, is repaired and simpler to fill in
 
 ## 0.2.0 (2026-12-31)

@@ -44,7 +44,8 @@ En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépend
 
 ## Installer
 
-**Sur un Mac**, suivez le [guide pas à pas](docs/mac.fr.md) : deux lignes à copier, même sans jamais avoir ouvert le Terminal.
+**Sur un Mac**, suivez le [guide pas à pas](docs/mac.fr.md), même sans jamais avoir ouvert le Terminal. Avec
+[Homebrew](https://brew.sh/fr/) et une puce Apple, une ligne suffit : `brew install tipiweb/tap/nanuk-sync`.
 
 **Sous Linux**, l'un de ces deux moyens suffit.
 
