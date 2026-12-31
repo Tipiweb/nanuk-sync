@@ -4,6 +4,10 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- Body weight from a paired Polar Balance scale (Linux): `nanuk weight` and the *Overview* tab keep the weigh-ins of
+  each device, one small file per weigh-in, in kilograms. The scale sends one weight, keeps no history and does not
+  know who is on it, so a weigh-in belongs to the device it was started from ([docs/weight.md](docs/weight.md)).
+  Tested with one Polar Balance (firmware 1.00)
 - Questions about your data, with an answer computed by Nanuk Sync: `nanuk ask` and the *Questions* tab. Choose a
   measurement, a calculation and a period in the menus, or write your question: an AI model on your computer, with Ollama,
   then only makes that choice. It never sees your data and writes no figure; models that run elsewhere are refused

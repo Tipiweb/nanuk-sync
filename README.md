@@ -11,6 +11,7 @@ bear in Inuktitut.
 - sum up a calendar week or month next to the previous one, in the terminal or on a printable page
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
 - see your heart rate over a whole day, from what the watch [measures by itself](docs/heart.md)
+- weigh in on a paired Polar Balance scale and keep the weights with your own data ([docs/weight.md](docs/weight.md))
 - see what is unusual for you, compared with your own past
 - ask questions about your data and get [computed answers](docs/ask.md), from menus or in your own words (optional, with an
   AI that runs on your computer)
@@ -60,6 +61,7 @@ nanuk sessions                  # list sessions
 nanuk export -f gpx -o ~/gpx    # export them all
 nanuk days > days.csv
 nanuk heart                     # heart rate over the last day measured
+nanuk weight                    # list the weigh-ins; --weigh takes one, --remove ID removes one
 nanuk advice                    # compare the last days with recommendations and your past
 nanuk ask "Do I sleep enough?"   # computed by Nanuk; a local AI only reads the question
 nanuk records

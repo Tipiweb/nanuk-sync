@@ -280,7 +280,7 @@ function bars(parent, title, list, series, H = 220, overlay = false) {
 }
 
 /** Values that vary around a level: a dot for each, and a line for the average of the last 7 days. */
-function trend(parent, title, items, key, unit) {
+function trend(parent, title, items, key, unit, each = t("web.each_night"), digits = 0) {
   const known = items.filter(d => d[key] != null);
   if (!known.length) return;
   const list = slots(known), H = 180;
@@ -294,10 +294,10 @@ function trend(parent, title, items, key, unit) {
   const y = v => H - 24 - (v - marks[0]) / (marks.at(-1) - marks[0] || 1) * (H - 34);
   slotChart(parent, perDay(title), list, {
     marks, y, H,
-    entries: range === "days" ? [{ name: t("web.each_night"), fill: "point", shape: "dot" }, { name: t("web.week_mean"), fill: "line", shape: "line" }] : null,
+    entries: range === "days" ? [{ name: each, fill: "point", shape: "dot" }, { name: t("web.week_mean"), fill: "line", shape: "line" }] : null,
     rows: s => {
-      const i = list.indexOf(s), rows = [[`${number(values[i])} ${unit}`, range === "days" ? t("web.each_night") : ""]];
-      if (range === "days" && smooth[i] != null) rows.push([`${number(smooth[i])} ${unit}`, t("web.week_mean")]);
+      const i = list.indexOf(s), rows = [[`${number(values[i], digits)} ${unit}`, range === "days" ? each : ""]];
+      if (range === "days" && smooth[i] != null) rows.push([`${number(smooth[i], digits)} ${unit}`, t("web.week_mean")]);
       return rows;
     },
     draw(root, at) {
@@ -394,10 +394,106 @@ function tile(parent, name, value, note) {
 }
 const empty = (view, key) => add(view, "p", { className: "muted", textContent: t(key) });
 
+// The "Weigh in" button and the follow of the one weigh-in of the whole app.
+// The poll stops when the tab, the device or the page changes.
+function weighButton(card, state) {
+  const row = add(card, "div", { className: "row actions" });
+  const button = add(row, "button", { className: "primary", textContent: t("web.weight_weigh") });
+  const note = add(row, "p", { className: "muted", role: "status" });
+  const mine = request, asked = serial;
+  let cancel = null, cancelled = false;
+  const here = () => mine === request && serial === asked && current === "overview";
+  const show = s => {
+    button.hidden = s.running;
+    note.textContent = s.running ? t("web.weight_step") : "";
+    if (s.running && !cancel) cancel = add(row, "button", { textContent: t("web.weight_cancel"), onclick: () => stop() });
+    else if (!s.running && cancel) { cancel.remove(); cancel = null; }
+  };
+  const stop = async () => {
+    cancelled = true;
+    try { show((await api(`${base()}/weight`, { weigh: false })).weighing); } catch (e) { say(e.message, true); }
+  };
+  const follow = async s => {
+    while (here()) {
+      show(s);
+      if (!s.running) break;
+      await new Promise(done => setTimeout(done, 1000));
+      if (!here()) return;
+      try { s = (await api(`${base()}/weight`)).weighing; } catch (e) { return say(e.message, true); }
+    }
+    if (!here()) return;
+    if (s.error) say(s.error, true);
+    else if (s.kg != null) { await reload(); say(t("web.weight_saved", { kg: number(s.kg, 1) })); }
+    else if (!cancelled) say(t("web.weight_nobody"));
+  };
+  button.onclick = async () => {
+    button.disabled = true;
+    cancelled = false;
+    say("");
+    try {
+      const s = (await api(`${base()}/weight`, { weigh: true })).weighing;
+      if (here()) follow(s);
+    } catch (e) { say(e.message, true); }
+    finally { button.disabled = false; }
+  };
+  show(state);
+  if (state.running && here()) follow(state); // a weigh-in started before this page was loaded
+}
+
+// The weight card. The scale does not know who stands on it: a weigh-in is started
+// from this device and belongs to its person, and a wrong one is easy to remove.
+// A change of weight is neither good nor bad: no judgement, no colour.
+function weightCard(view, found) {
+  if (!found.weights.length && !found.scale) return;
+  const card = add(view, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.weight_title") });
+  const last = found.weights.at(-1);
+  if (last) {
+    const tiles = add(card, "dl", { className: "tiles" });
+    let note = `${fullDay(last.time)}, ${time(last.time)}`;
+    // The difference with the average of the 7 days before it, only with at least 2 weigh-ins there.
+    const end = utc(last.time.slice(0, 10));
+    const before = found.weights.filter(w => {
+      const ago = (end - utc(w.time.slice(0, 10))) / 864e5;
+      return ago >= 1 && ago <= 7;
+    });
+    if (before.length >= 2) {
+      const diff = last.kg - mean(before.map(w => w.kg));
+      note += " · " + t("web.weight_difference", { value: `${diff > 0 ? "+" : ""}${number(diff, 1)} kg` });
+    }
+    tile(tiles, t("web.weight_last"), `${number(last.kg, 1)} kg`, note);
+  }
+  if (found.scale) weighButton(card, found.weighing);
+  if (!found.weights.length) return;
+  // Several weigh-ins on one day are averaged; the y axis starts at the values, not at 0.
+  rangePicker(view, box => {
+    const items = found.weights.map(w => ({ date: w.time.slice(0, 10), kg: w.kg }));
+    trend(box, t("web.weight_chart"), items, "kg", "kg", t("web.weight_each"), 1);
+  });
+  const details = add(view, "details", { className: "card" });
+  add(details, "summary", { textContent: t("web.weight_history") });
+  const remove = async w => {
+    if (!confirm(t("web.weight_confirm", { date: fullDay(w.time), kg: number(w.kg, 1) }))) return;
+    try {
+      await api(`${base()}/weight`, { remove: w.id });
+      await reload();
+    } catch (e) { say(e.message, true); }
+  };
+  table(details, [
+    { name: t("web.date"), text: true, show: w => `${fullDay(w.time)}, ${time(w.time)}` },
+    { name: t("web.weight_kg"), show: w => number(w.kg, 1) },
+    { name: "", show: w => add(null, "button", { className: "link", textContent: t("web.weight_remove"), onclick: () => remove(w) }) },
+  ], found.weights.slice(-10).toReversed());
+}
+
 async function showOverview(view) {
-  if (!history.sessions.length && !history.days.length) return empty(view, "web.empty");
-  const mine = request, found = await api(`${base()}/overview`);
+  const mine = request;
+  const [found, kept] = await Promise.all([api(`${base()}/overview`), api(`${base()}/weight`)]);
   if (mine !== request) return;
+  if (!history.sessions.length && !history.days.length) {
+    weightCard(view, kept);
+    return empty(view, "web.empty");
+  }
   if (found.stale) add(view, "p", { className: "notice", textContent: t("web.stale", { n: found.stale }) });
   const shown = { sleep: ["web.sleep_average", v => hours(Math.round(v))], night_hr: ["web.night_hr", v => `${number(v)} bpm`], night_hrv: ["web.hrv", v => `${number(v)} ms`], steps: ["web.steps_average", v => number(v)], active: ["web.active_average", v => number(v)] };
   const averages = Object.entries(shown).filter(([name]) => found.averages[name]?.recent != null);
@@ -435,6 +531,7 @@ async function showOverview(view) {
     for (const text of messages) add(add(list, "li"), "p", { textContent: text });
     add(card, "p", { className: "muted small", textContent: unusual.note });
   }
+  weightCard(view, kept);
   const { sports, days } = found.records;
   if (!Object.keys(sports).length && !Object.keys(days).length) return;
   const card = add(view, "section", { className: "card" });

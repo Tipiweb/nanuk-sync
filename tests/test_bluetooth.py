@@ -159,6 +159,7 @@ class FakeBluez:
             WATCH[:-1] + "2": {"Name": ("s", "Polar Vantage V3 00000002"), "Paired": ("b", 0)},
             WATCH[:-1] + "3": {"Name": ("s", "A keyboard"), "Paired": ("b", 1)},
             WATCH[:-1] + "4": {"Paired": ("b", 1)},  # a device that never said its name
+            WATCH[:-1] + "5": {"Name": ("s", "Polar Scale 00000005"), "Paired": ("b", 1)},  # not a watch
         }
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(path)

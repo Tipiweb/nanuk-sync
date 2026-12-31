@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from . import __version__, data, settings
+from . import __version__, data, settings, weight
 from .i18n import t
 
 MANIFEST = "manifest.json"
@@ -47,7 +47,14 @@ def default_name(now: datetime) -> str:
 
 def _sources(root: Path) -> dict[str, Path]:
     """The files to save, by their name in the backup."""
-    places = [(f"{DEVICES}/{serial}", root / serial) for serial in data.devices(root)]
+    copied = data.devices(root)
+    places = [(f"{DEVICES}/{serial}", root / serial) for serial in copied]
+    # Weigh-ins are saved too, even for a device whose watch was never copied.
+    places += [
+        (f"{DEVICES}/{path.name}", path)
+        for path in sorted(root.glob("*/"))
+        if path.name not in copied and data.valid_serial(path.name) and (path / weight.FOLDER).is_dir()
+    ]
     places.append((SETTINGS, settings.backup_dir()))
     found = {}
     for name, directory in places:

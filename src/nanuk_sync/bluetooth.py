@@ -57,7 +57,8 @@ SYNC_COMPLETED, SYNC_NOT_COMPLETED = bytes.fromhex("02010801"), bytes.fromhex("0
 CLOSE_SESSION = bytes.fromhex("0209")
 
 # "Polar Grit X Pro 1234ABCD": the number is the serial number that USB gives.
-NAME = re.compile(r"(Polar .+) ([0-9A-F]{8})")
+# A Polar scale has the same kind of name, and scale.py reads it.
+NAME = re.compile(r"(Polar (?!Scale ).+) ([0-9A-F]{8})")
 
 STATUS, LAST, MORE = 0, 1, 3
 PACKET_OVERHEAD = 3 + 1  # Bluetooth's own header, then ours

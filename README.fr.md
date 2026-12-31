@@ -13,6 +13,8 @@ inuktitut.
 - recevoir des conseils sur le sommeil, la récupération et l'activité, avec
   [leurs règles et leurs sources](docs/advice.md) (en anglais)
 - voir votre cœur au fil d'une journée, d'après ce que la montre [mesure toute seule](docs/heart.md)
+- suivre votre poids avec une balance Polar Balance associée, et garder les pesées avec vos propres données
+  ([docs/weight.md](docs/weight.md), en anglais)
 - voir ce qui est inhabituel pour vous, d'après votre propre passé
 - poser des questions sur vos données et obtenir des [réponses calculées](docs/ask.md), par des menus ou avec vos mots (en
   option, avec une IA qui tourne sur votre ordinateur)
@@ -62,6 +64,7 @@ nanuk sessions                  # liste les séances
 nanuk export -f gpx -o ~/gpx    # les exporte toutes
 nanuk days > jours.csv
 nanuk heart                     # fréquence cardiaque au fil du dernier jour mesuré
+nanuk weight                    # liste les pesées, --weigh en ajoute une, --remove ID en retire une
 nanuk advice                    # compare les derniers jours aux recommandations et à votre passé
 nanuk ask "Est-ce que je dors assez ?"   # calculé par Nanuk ; l'IA locale lit seulement la question
 nanuk records

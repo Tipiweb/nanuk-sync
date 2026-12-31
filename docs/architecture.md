@@ -6,9 +6,11 @@
 | `device.py` | finds the devices, and speaks the file protocol over serial or HID |
 | `macos.py` | on macOS: finds the watches (ioreg, IOKit) and opens them; macOS folders |
 | `bluetooth.py` | on Linux: finds the paired watches through BlueZ and reads their files over Bluetooth |
+| `scale.py` | on Linux: reads one weight from a paired Polar Balance scale, through BlueZ; [weigh-ins](weight.md) |
 | `sync.py` | copies new files to the computer; never writes to the watch |
 | `auto.py` | `nanuk auto`: copies by itself when a watch is plugged in, and starts at login |
 | `data.py` | turns the copied files into sessions, points, days and nights |
+| `weight.py` | keeps the weigh-ins of each device, one small file per weigh-in; [weigh-ins](weight.md) |
 | `trends.py` | averages, records and [advice](advice.md) |
 | `heart.py` | the heart rate over a day, and the [expected range](heart.md) of an optional, separate model |
 | `timestral_run.py` | run by that separate Python, never imported |
@@ -59,6 +61,7 @@
 |---|---|
 | `~/.local/share/nanuk-sync/<serial>/` | copy of the watch, with its own paths |
 | `~/.local/share/nanuk-sync/<serial>/start-date.json` | first day shown and copied, when one was set |
+| `~/.local/share/nanuk-sync/<serial>/weight/` | the weigh-ins, one file each, in kilograms |
 | `~/.local/share/nanuk-sync/<serial>/settled.json` | the day before which the copied days were already over; a copy over Bluetooth does not list them again |
 | `~/.local/state/nanuk-sync/backups/` | settings files saved before each change |
 | `~/.config/systemd/user/nanuk-sync-auto.service`, or `~/Library/LaunchAgents/nanuk-sync-auto.plist` | the file that starts `nanuk auto` at login, when `--install` was used |

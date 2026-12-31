@@ -35,8 +35,10 @@ from . import (
     heart,
     i18n,
     report,
+    scale,
     settings,
     trends,
+    weight,
     wire,
 )
 from .device import DeviceError, Port
@@ -67,6 +69,11 @@ class App:
         self._jobs: dict[str, dict] = {}  # the state of the last copy of each serial
         self._threads: dict[str, threading.Thread] = {}
         self._stopping = threading.Event()
+        self._weigh_lock = threading.Lock()  # protects the fields below; never held while talking to the scale
+        self._weigh_state: dict | None = None  # the state of the last weigh-in of the whole app
+        self._weigh_serial: str | None = None  # the device it was started from
+        self._weigh_thread: threading.Thread | None = None
+        self._weigh_cancel: threading.Event | None = None
 
     @contextmanager
     def quiet(self):
@@ -177,12 +184,85 @@ class App:
                 state["running"] = False
                 self._threads.pop(serial, None)
 
+    def weight(self, serial: str) -> dict:
+        """The weigh-ins of this device, whether a scale is paired, and the state of its weigh-in."""
+        root = data.device_dir(self.root, serial)
+        with self._weigh_lock:
+            # A weight is only told on the page of its own device: another person may use the other one.
+            mine = self._weigh_state is not None and self._weigh_serial == serial
+            state = dict(self._weigh_state) if mine else {"running": False, "kg": None}
+        return {"weights": weight.read(root), "scale": scale.paired(), "weighing": state}
+
+    def weigh(self, serial: str, body) -> dict:
+        """Start or stop the one weigh-in of the whole app, or remove one weigh-in."""
+        asked = set(body) if isinstance(body, dict) else set()
+        root = data.device_dir(self.root, serial)
+        if asked == {"remove"} and isinstance(body["remove"], str):
+            if not weight.remove(root, body["remove"]):
+                raise ValueError(t("error.weight_unknown", id=body["remove"]))
+            return self.weight(serial)
+        if asked != {"weigh"} or not isinstance(body["weigh"], bool):
+            raise ValueError(t("error.request"))
+        if not body["weigh"]:
+            with self._weigh_lock:
+                cancel = self._weigh_cancel if self._weigh_serial == serial else None
+            if cancel is not None:
+                cancel.set()  # the thread ends by itself, with {"running": false, "kg": null}
+            return self.weight(serial)
+        with self._weigh_lock:
+            state = self._weigh_state
+            if state is not None and state["running"]:
+                if self._weigh_serial != serial:
+                    raise DeviceError(t("error.weight_busy"))
+                # A weigh-in of this device already runs: start nothing.
+            else:
+                state = {"running": True, "kg": None}
+                self._weigh_state, self._weigh_serial = state, serial
+                cancel = threading.Event()
+                self._weigh_cancel = cancel
+                # It runs in the context of the request, so that its texts are in the request's language.
+                context = contextvars.copy_context()
+                thread = threading.Thread(target=context.run, args=(self._weigh_in, root, state, cancel), daemon=True)
+                self._weigh_thread = thread
+                thread.start()
+        return self.weight(serial)
+
+    def _weigh_in(self, root: Path, state: dict, cancel: threading.Event) -> None:
+        """Wait for the scale in the background; the weight is stored here, once, even if the page is closed."""
+
+        def stopped() -> bool:
+            return self._stopping.is_set() or cancel.is_set()
+
+        end = {}
+        try:
+            kg = scale.weigh(120, stopped)
+            if kg is not None:
+                weight.add(root, datetime.now(), kg)
+                end = {"kg": kg}
+            # None: nobody came, or it was stopped: the state keeps "kg": null.
+        except DeviceError as e:
+            end = {"error": cli.explain(e)}
+        except (ValueError, OSError) as e:
+            end = {"error": str(e)}
+        except Exception as e:  # noqa: BLE001 - the page must be told, whatever it is
+            end = {"error": str(e) or type(e).__name__}
+        finally:
+            # Even a failure inside the handlers above must not leave the state running.
+            with self._weigh_lock:
+                state.update(end)
+                state["running"] = False
+                self._weigh_thread = None
+                self._weigh_cancel = None
+
     def stop(self) -> None:
-        """Ask the running copies to stop, then join their threads, 10 seconds at most in total."""
+        """Ask the running copies and the weigh-in to stop, then join their threads, 10 seconds at most in total."""
         self._stopping.set()
         deadline = time.monotonic() + 10
         with self._jobs_lock:
             threads = list(self._threads.values())
+        with self._weigh_lock:
+            if self._weigh_thread is not None:
+                threads.append(self._weigh_thread)
         for thread in threads:
             thread.join(max(0.0, deadline - time.monotonic()))
 
@@ -486,6 +566,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.heart_expected, m[1], m[2])
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
             self._run(self.app.start_date, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/weight", path):
+            self._run(self.app.weight, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
             self._run(self.app.sync_state, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
@@ -538,6 +620,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.change, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):
             self._run(self.app.start_date, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/weight", path):
+            self._run(self.app.weigh, m[1], body)
         else:
             self._error(404, t("error.not_found"))
 

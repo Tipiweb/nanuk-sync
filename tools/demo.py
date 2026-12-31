@@ -11,6 +11,7 @@ import os
 import random
 import sys
 import tempfile
+import time
 from argparse import ArgumentParser
 from datetime import datetime, timedelta
 from itertools import accumulate, pairwise
@@ -22,7 +23,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 from fake import FakeLoop, FakeWatch, clock, date, local, packed
 
-from nanuk_sync import bluetooth, cli, i18n, wire
+from nanuk_sync import bluetooth, cli, i18n, scale, weight, wire
 from nanuk_sync.device import Port, Watch
 from nanuk_sync.web import serve
 
@@ -180,6 +181,15 @@ def watch_files(rng, today):
     return files
 
 
+def weigh(seconds, stopped=lambda: False):
+    """A scale on which someone steps after a few seconds."""
+    for _ in range(20):
+        if stopped():
+            return None
+        time.sleep(0.2)
+    return round(random.uniform(69, 71), 1)
+
+
 def main():
     options = ArgumentParser(description="Nanuk Sync with simulated devices")
     options.add_argument("--http-port", type=int, default=8018)
@@ -206,7 +216,12 @@ def main():
         mock.patch.object(cli, "find_ports", lambda: ports),
         mock.patch.object(bluetooth, "find_ports", lambda: paired),
         mock.patch.object(cli, "open_watch", lambda port: Watch(port.path, port.hid)),
+        mock.patch.object(scale, "paired", lambda: True),
+        mock.patch.object(scale, "weigh", weigh),
     ):
+        for ago in range(88, 0, -4):
+            when = today.replace(hour=7) - timedelta(days=ago, minutes=rng.randrange(40))
+            weight.add(Path(directory) / "data/DEMO0001", when, round(70 + math.sin(ago / 20) + rng.gauss(0, 0.4), 1))
         try:
             serve(Path(directory) / "data", args.http_port, not args.no_browser)
         except KeyboardInterrupt:

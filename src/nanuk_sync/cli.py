@@ -23,8 +23,10 @@ from . import (
     i18n,
     report,
     routes,
+    scale,
     settings,
     trends,
+    weight,
     wire,
 )
 from .device import DeviceError, Port, Watch, find_ports
@@ -242,6 +244,36 @@ def cmd_heart(args) -> None:
             print(t("web.heart_not_enough"))
 
 
+def cmd_weight(args) -> None:
+    """List the last weigh-ins, take one with the scale, or remove one."""
+    root = copied_dir(args)
+    if args.remove is not None:
+        if weight.remove(root, args.remove):
+            print(t("cli.weight.removed", id=args.remove))
+        else:
+            raise ValueError(t("error.weight_unknown", id=args.remove))
+        return
+    if args.weigh:
+        print(t("cli.weight.waiting"), file=sys.stderr, flush=True)
+        kg = scale.weigh(120)
+        if kg is None:
+            raise ValueError(t("error.weight_nobody"))
+        stamp = weight.add(root, datetime.now(), kg)
+        print(t("cli.weight.saved", kg=f"{kg:.1f}", id=stamp))
+        return
+    found = weight.read(root)
+    if not found:
+        print(t("cli.weight.none"))
+        return
+    lines = []
+    previous = None
+    for w in found:
+        difference = "" if previous is None else _signed_kg(w["kg"] - previous)
+        lines.append(f"{w['id']}  {w['time'][:10]} {w['time'][11:16]}  {w['kg']:5.1f} kg  {difference}".rstrip())
+        previous = w["kg"]
+    print("\n".join(lines[-30:]))
+
+
 def start_dir(args) -> Path:
     """The device folder of the start date: the connected watch, or the local copy."""
     ports = [p for p in find_ports() if args.device in (None, p.serial, p.path)]
@@ -386,6 +418,11 @@ def _signed(value: float, unit: str = "") -> str:
     rounded = _round(value)
     text = f"{rounded:+d}" if rounded else "0"
     return f"{text} {unit}" if unit else text
+
+
+def _signed_kg(value: float) -> str:
+    """A difference in kilograms, with its sign; zero without one."""
+    return f"{value:+.1f} kg" if round(value, 1) else "0.0 kg"
 
 
 def _signed_km(meters: float) -> str:
@@ -709,6 +746,10 @@ def parser() -> argparse.ArgumentParser:
     c = command("heart", cmd_heart)
     c.add_argument("day", nargs="?", metavar=t("cli.date"), help=t("cli.help.heart_day"))
     c.add_argument("--expected", action="store_true", help=t("cli.help.heart_expected"))
+    c = command("weight", cmd_weight)
+    group = c.add_mutually_exclusive_group()
+    group.add_argument("--weigh", action="store_true", help=t("cli.help.weight_weigh"))
+    group.add_argument("--remove", metavar=t("cli.weight.id"), help=t("cli.help.weight_remove"))
     # Written out: the text check must see the help key as a plain string.
     c = sub.add_parser("start-date", help=t("cli.help.start_date"), description=t("cli.help.start_date"))
     c.set_defaults(function=cmd_start_date)
