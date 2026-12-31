@@ -5,7 +5,7 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 ## Unreleased
 
 - A new look for the web app: a slow aurora behind the page (it can be stopped in the settings, and it stays still when
-  the system asks for less motion), larger figures, and a ring to sync that shows the battery, then the copied files
+  the system asks for less motion), larger figures, and a ring to sync that shows the battery, then how far the copy is
 - The widgets of the home page are moved with the mouse. *Customize* hides them, and moves them with a finger or the
   arrow keys. The last night tells the time asleep, the time in bed and the length of each stage, and the activity shows
   today's steps at once

@@ -1888,18 +1888,20 @@ function since(iso) {
   return minutes < 1440 ? relative.format(-Math.round(minutes / 60), "hour") : relative.format(-Math.round(minutes / 1440), "day");
 }
 let copied = null; // the files of the copy that runs, or "done" for a few seconds after it
+let share = null; // how much of that copy is done, from 0 to 1; null while the watch lists its files
 function showSync() {
   const d = device(), near = wireless(d), can = !!d?.connected || near;
   $("device").disabled = busy;
   sky.energy(busy ? 1 : 0);
   const state = busy ? "busy" : copied === "done" ? "done" : can ? "" : "off";
-  // The ring is the battery when it is known; full when the copy has just ended.
-  const level = state === "done" ? 100 : d?.connected ? d.battery ?? 0 : 0;
-  const main = busy ? number(copied ?? 0) : t(state === "done" ? "web.sync_done" : "web.sync");
-  const sub = busy ? t("web.sync_files", { n: copied ?? 0 }) : d?.last_copy ? t("web.sync_last", { when: since(d.last_copy) }) : "";
+  // The ring is the battery when it is known; during a copy, how far it is. Never quite empty then: it has begun.
+  const level = busy ? (share == null ? 0 : Math.max(2, share * 100)) : state === "done" ? 100 : d?.connected ? d.battery ?? 0 : 0;
+  const main = busy ? `${Math.floor((share ?? 0) * 100)} %` : t(state === "done" ? "web.sync_done" : "web.sync");
+  const sub = busy ? (share == null ? t("web.sync_listing") : `${number(copied)} ${t("web.sync_files", { n: copied })}`) : d?.last_copy ? t("web.sync_last", { when: since(d.last_copy) }) : "";
   for (const button of document.querySelectorAll(".orb")) {
     button.disabled = busy || !can;
     for (const name of ["busy", "done", "off"]) button.classList.toggle(name, name === state);
+    button.classList.toggle("listing", busy && share == null);
     const charge = button.querySelector(".charge");
     charge.setAttribute("stroke-dashoffset", 100 - level);
     charge.setAttribute("visibility", level ? "visible" : "hidden"); // an empty one would leave a dot
@@ -1915,12 +1917,14 @@ function showSync() {
 async function follow(state) {
   busy = true;
   copied = state.files;
+  share = state.share ?? null;
   showSync();
   try {
     while (state.running) {
       copied = state.files;
+      share = state.share ?? null;
       showSync();
-      await new Promise(done => setTimeout(done, 1000));
+      await new Promise(done => setTimeout(done, 500));
       state = await api(`${base()}/sync`);
     }
     busy = false;
@@ -1948,6 +1952,7 @@ async function reload() {
 async function startSync() {
   busy = true;
   copied = 0;
+  share = null;
   showSync();
   let state;
   try {

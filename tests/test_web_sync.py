@@ -34,7 +34,7 @@ class Copy:
         self.clock_checked = (1.4, True)  # what fix_clock returns over USB
 
     def __call__(
-        self, port, directory, everything=False, clock=True, progress=lambda path: None, copied=lambda r, t: None
+        self, port, directory, everything=False, clock=True, progress=lambda path, share: None, copied=lambda r, t: None
     ):
         self.calls.append(port)
         try:
@@ -45,13 +45,14 @@ class Copy:
 
     def _run(self, port, directory, progress):
         if self.spin:
-            progress(FILES[0])
+            progress(FILES[0], 0.0)
             self.started.set()
             while True:
-                progress(FILES[0])
+                progress(FILES[0], 0.0)
                 self.release.wait(0.01)  # an Event wait with a timeout, not a sleep
-        for path in FILES:
-            progress(path)
+        progress("/U/0/", None)  # a folder: not a file copied
+        for n, path in enumerate(FILES):
+            progress(path, n / len(FILES))
         self.started.set()
         self.release.wait(5)
         if self.error is not None:
@@ -120,13 +121,14 @@ class WebSyncTest(unittest.TestCase):
         self.assertTrue(state["running"])
         self.assertFalse(state["bluetooth"])
         self.assertTrue(self.copy.started.wait(5))
-        self.assertEqual(self.app.sync_state("AAA"), {"running": True, "bluetooth": False, "files": 2})
+        self.assertEqual(self.app.sync_state("AAA"), {"running": True, "bluetooth": False, "files": 2, "share": 0.5})
         self.assertEqual(
             self.finish(),
             {
                 "running": False,
                 "bluetooth": False,
                 "files": 2,
+                "share": 0.5,
                 "copied": 2,
                 "refused": 1,
                 "drift": 1,
@@ -258,6 +260,7 @@ class WebSyncTest(unittest.TestCase):
                 "running": False,
                 "bluetooth": True,
                 "files": 2,
+                "share": 0.5,
                 "copied": 2,
                 "refused": 1,
                 "drift": None,
@@ -289,7 +292,7 @@ class WebSyncTest(unittest.TestCase):
         self.assertTrue(waiting["running"])  # BBB's thread started and waits for the lock
         self.app.stop()
         self.assertEqual([port.serial for port in self.copy.calls], ["AAA"])  # BBB never started its copy
-        self.assertEqual(self.app.sync_state("BBB"), {"running": False, "bluetooth": False, "files": 0})
+        self.assertEqual(self.app.sync_state("BBB"), {"running": False, "bluetooth": False, "files": 0, "share": None})
         state = self.app.sync_state("AAA")
         self.assertFalse(state["running"])
         self.assertNotIn("error", state)

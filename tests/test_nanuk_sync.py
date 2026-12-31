@@ -412,6 +412,19 @@ class SyncTest(Base):
         pull(watch, root)
         self.assertEqual((root / old[1:]).read_bytes(), b"abc")
 
+    def test_a_copy_tells_how_far_it_is(self):
+        small, large = "/U/0/20260301/ACT/A.BPB", "/U/0/20260301/ACT/B.BPB"
+        watch, seen = self.connect({small: b"a" * 1024, large: b"b" * 5120}), []
+        pull(watch, self.dir / "copy", progress=lambda path, share: seen.append((path, share)))
+        listed = [path for path, share in seen if share is None]
+        self.assertEqual(listed[0], "/")
+        self.assertEqual(listed, [path for path, _ in seen[: len(listed)]])  # every folder before the first file
+        # By size, with 1024 bytes more for each file.
+        read = seen[len(listed) :]
+        costs = [len(self.fake.files[path]) + 1024 for path, _ in read]
+        self.assertTrue({small, large} <= {path for path, _ in read})
+        self.assertEqual([share for _, share in read], [sum(costs[:n]) / sum(costs) for n in range(len(costs))])
+
     def test_paths_cannot_leave_the_directory(self):
         with self.assertRaises(ValueError):
             pull(self.connect({"/../../evil": b"x"}), self.dir / "copy")

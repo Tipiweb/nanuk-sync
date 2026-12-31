@@ -26,6 +26,9 @@ SETTLED_FILE = "settled.json"
 # continuous heart rate, a megabyte that would be read again each time. Settings are smaller.
 QUICK_LIMIT = 4096  # bytes
 
+# What asking for one file costs, in bytes: many small files take longer than a large one.
+FILE_COST = 1024
+
 
 def last_copy(root: Path) -> datetime | None:
     """The local time, to the second, of the last copy that reached its end."""
@@ -67,7 +70,9 @@ def _settled(root: Path) -> str:
     return day if isinstance(day, str) and re.fullmatch(r"\d{8}", day) else ""
 
 
-def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda path: None, quick: bool = False) -> Report:
+def pull(
+    watch: Watch, root: Path, everything: bool = False, progress=lambda path, share: None, quick: bool = False
+) -> Report:
     """Copy new files. Files that are gone from the watch are kept locally.
 
     A file in a past day's folder is skipped when its size has not changed;
@@ -78,6 +83,10 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
     A quick copy, for a slow link, does not even list the past days that an
     earlier copy went through to its end when they were already over, and does
     not read a large file outside day folders again when its size is the same.
+
+    The folders are listed first, then the files are read: how much there is to
+    do is known. `progress` is called before each request, with the path and the
+    share already done, from 0 to 1, or None while the folders are listed.
     """
     root.mkdir(parents=True, exist_ok=True, mode=0o700)  # health data: owner only
     report = Report()
@@ -95,7 +104,10 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
     recent = {*sorted(seen)[-3:], *seen[-3:]}
     settled = _settled(root) if quick and not everything else ""
 
+    wanted: list[tuple[str, int]] = []  # the files to read, with their size
+
     def visit(directory: str) -> None:
+        progress(directory, None)
         try:
             entries = watch.listdir(directory)
         except StatusError as e:
@@ -121,22 +133,27 @@ def pull(watch: Watch, root: Path, everything: bool = False, progress=lambda pat
             if past and local.exists() and local.stat().st_size == entry.size:
                 report.unchanged += 1
                 continue
-            progress(remote)
-            try:
-                content = watch.read(remote)
-            except StatusError as e:
-                if e.code in BUSY:
-                    raise  # busy: the copy did not happen
-                report.refused.append(remote)
-                continue
-            if local.exists() and local.read_bytes() == content:
-                report.unchanged += 1
-                continue
-            local.parent.mkdir(parents=True, exist_ok=True)
-            _replace(local, content)
-            report.copied.append(remote)
+            wanted.append((remote, entry.size + FILE_COST))
 
     visit("/")
+    total, done = sum(cost for _, cost in wanted), 0
+    for remote, cost in wanted:
+        progress(remote, done / total)
+        done += cost
+        try:
+            content = watch.read(remote)
+        except StatusError as e:
+            if e.code in BUSY:
+                raise  # busy: the copy did not happen
+            report.refused.append(remote)
+            continue
+        local = _local(root, remote)
+        if local.exists() and local.read_bytes() == content:
+            report.unchanged += 1
+            continue
+        local.parent.mkdir(parents=True, exist_ok=True)
+        _replace(local, content)
+        report.copied.append(remote)
     if seen and not any(HISTORY.match(path) for path in report.refused):
         # Not later than the computer's own date: a watch once set to 2100 has days of that year.
         before = min(sorted(seen)[-3:][0], f"{date.today() - timedelta(days=2):%Y%m%d}")

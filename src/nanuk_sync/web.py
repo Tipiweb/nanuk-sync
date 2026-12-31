@@ -153,7 +153,7 @@ class App:
             state = self._jobs.get(serial)
             if state is not None and state["running"]:
                 return dict(state)  # a copy of this serial already runs: start nothing
-            state = {"running": True, "bluetooth": over_bluetooth, "files": 0}
+            state = {"running": True, "bluetooth": over_bluetooth, "files": 0, "share": None}
             self._jobs[serial] = state  # only the last copy of each serial is kept
             # The copy runs in the context of the request, so that its texts are in the request's language.
             context = contextvars.copy_context()
@@ -171,11 +171,14 @@ class App:
     def _copy(self, serial: str, port: Port, state: dict) -> None:
         """Copy one device in the background; every exception ends in the state, never leaving it running."""
 
-        def progress(path: str) -> None:
+        def progress(path: str, share: float | None) -> None:
             if self._stopping.is_set():
                 raise _Stopped
+            if share is None:
+                return  # the folders are being listed: nothing is copied yet
             with self._jobs_lock:
                 state["files"] += 1
+                state["share"] = round(share, 3)
 
         end = {}
         try:

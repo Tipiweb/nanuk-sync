@@ -756,6 +756,7 @@
   "web.absent": "not plugged in",
   "web.sync_done": "Up to date",
   "web.sync_last": "copied {when}",
+  "web.sync_listing": "looking for files…",
   "web.sync_files": {
     "one": "file copied",
     "other": "files copied"

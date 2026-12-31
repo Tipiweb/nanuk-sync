@@ -123,7 +123,7 @@ def sync_port(
     directory: Path,
     everything: bool = False,
     clock: bool = True,
-    progress=lambda path: None,
+    progress=lambda path, share: None,
     copied=lambda report, target: None,
 ):
     """Copy one connected device and set its clock if it is off: the work of `nanuk sync`.
@@ -144,9 +144,10 @@ def sync_port(
 def cmd_sync(args) -> None:
     show = sys.stderr.isatty()
 
-    def progress(path: str) -> None:
+    def progress(path: str, share: float | None) -> None:
         if show:
-            print(f"\r\033[K{path}", end="", file=sys.stderr, flush=True)
+            done = "" if share is None else f"{int(share * 100):3} % "
+            print(f"\r\033[K{done}{path}", end="", file=sys.stderr, flush=True)
 
     def copied(report, target: Path) -> None:
         # Said before the clock is checked: a clock failure must not hide the copy.

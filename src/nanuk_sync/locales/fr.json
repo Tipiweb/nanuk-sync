@@ -756,6 +756,7 @@
   "web.absent": "non branchée",
   "web.sync_done": "À jour",
   "web.sync_last": "copiée {when}",
+  "web.sync_listing": "recherche des fichiers…",
   "web.sync_files": {
     "one": "fichier copié",
     "other": "fichiers copiés"
