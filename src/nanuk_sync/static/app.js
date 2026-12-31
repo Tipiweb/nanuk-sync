@@ -1363,11 +1363,20 @@ async function showReport(view) {
 
 // Questions that need no model: each one is a calculation of answers.py.
 const READY = [
+  ["web.ask.example_overview", "overview", "judge", "last_7_days"],
   ["web.ask.example_sleep", "sleep", "judge", "last_7_days"],
+  ["web.ask.example_weekday", "steps", "by_weekday", "everything"],
+  ["web.ask.example_after_sport", "sleep", "after_sport", "everything"],
+];
+/** More of them, under an answer that has no figure. */
+const MORE = [
   ["web.ask.example_activity", "steps", "compare_with_before", "last_28_days"],
   ["web.ask.example_heart", "night_hr", "compare_with_before", "last_7_days"],
   ["web.ask.example_sessions", "session_time", "highest", "everything"],
+  ["web.ask.example_record", "steps", "highest", "everything"],
 ];
+const SPORT_METRICS = ["sessions", "session_time", "session_distance", "session_hr"];
+const TURNS = 6; // questions kept on the page, the newest first
 
 /** The assistant of the home page. Its model is chosen in the settings. */
 async function showAssistant(view) {
@@ -1389,8 +1398,10 @@ async function showAssistant(view) {
   const examples = add(card, "div", { className: "row ask-examples" });
   const out = add(card, "div", { className: "ask-out", "aria-live": "polite" });
 
-  const show = result => {
-    const block = add(out, "div", { className: "ask-result" });
+  let before = null; // the last question with its calculations, so that "and in May?" is understood
+
+  const show = (turn, result) => {
+    const block = add(turn, "div", { className: "ask-result" });
     add(block, "h3", { textContent: result.understood });
     const list = add(block, "ul", { className: "advice" });
     for (const item of result.items) {
@@ -1400,27 +1411,53 @@ async function showAssistant(view) {
       if (item.source) add(text, "a", { href: item.source, target: "_blank", rel: "noreferrer", textContent: t("web.source") });
     }
   };
-  const stillMine = (mineTicket, askedSerial) => mine === request && mineTicket === ticket && serial === askedSerial;
-  /** Show the question at once, then what `get` brings. */
-  const answer = async (asked, get) => {
-    const mineTicket = ++ticket, askedSerial = serial;
-    out.replaceChildren();
-    if (asked) add(out, "p", { className: "ask-asked", textContent: asked });
-    const wait = add(out, "div", { className: "ask-wait", role: "status", "aria-label": t("web.ask.thinking") }, add(null, "i"), add(null, "i"), add(null, "i"));
-    try {
-      const result = await get();
-      if (stillMine(mineTicket, askedSerial)) { wait.remove(); return result; }
-    } catch (e) {
-      if (stillMine(mineTicket, askedSerial)) { wait.remove(); say(e.message, true); }
+  const choiceOf = ({ metric, measure, period, sport }) => ({ metric, measure, period, sport: sport ?? null });
+  const remember = (asked, results) => { before = { question: asked || results[0].understood, calculations: results.map(choiceOf) }; };
+  /** What can be asked next about the same metric; after an overview, the metrics it holds. */
+  const suggest = (turn, { metric, measure, period, sport }) => {
+    turn.parentNode.querySelectorAll(".ask-next").forEach(old => old.remove()); // only under the last answer
+    const row = add(turn, "div", { className: "row ask-examples ask-next" });
+    const { metrics, measures } = found.labels;
+    const next = metric === "overview" ? ["sleep", "night_hrv", "steps"].map(m => [metrics[m], m, "judge", "last_7_days", null])
+      : ["compare_with_before", "by_weekday", "after_sport", "highest", "list"]
+        .filter(m => m !== measure && found.supported[metric].includes(m)).slice(0, 3).map(m => [measures[m], metric, m, period, sport]);
+    for (const [name, ...choice] of next) {
+      const text = name[0].toUpperCase() + name.slice(1);
+      add(row, "button", { textContent: text, onclick: () => calculate(text, ...choice) });
     }
   };
-  const calculate = async (asked, metric, measure, period) => {
-    const result = await answer(asked, () => api(`${base()}/answer`, { metric, measure, period }));
-    if (result) show(result);
+  const stillMine = (mineTicket, askedSerial) => mine === request && mineTicket === ticket && serial === askedSerial;
+  /** Show the question at once above the older ones, then what `get` brings. The menus replace their own last answer. */
+  const answer = async (asked, get) => {
+    const mineTicket = ++ticket, askedSerial = serial;
+    out.querySelectorAll(".ask-wait").forEach(old => old.closest(".ask-turn").remove()); // no longer waited for
+    if (!asked && out.firstChild?.dataset.menus) out.firstChild.remove();
+    const turn = add(null, "div", { className: "ask-turn" });
+    if (!asked) turn.dataset.menus = "yes";
+    out.prepend(turn);
+    while (out.children.length > TURNS) out.lastChild.remove();
+    if (asked) add(turn, "p", { className: "ask-asked", textContent: asked });
+    const wait = add(turn, "div", { className: "ask-wait", role: "status", "aria-label": t("web.ask.thinking") }, add(null, "i"), add(null, "i"), add(null, "i"));
+    try {
+      const result = await get();
+      if (stillMine(mineTicket, askedSerial)) { wait.remove(); return { turn, result }; }
+    } catch (e) {
+      if (stillMine(mineTicket, askedSerial)) { turn.remove(); say(e.message, true); }
+    }
   };
-  for (const [key, ...choice] of READY) add(examples, "button", { textContent: t(key), onclick: () => calculate(t(key), ...choice) });
+  const calculate = async (asked, metric, measure, period, sport) => {
+    const got = await answer(asked, () => api(`${base()}/answer`, { metric, measure, period, ...(sport ? { sport } : {}) }));
+    if (!got) return;
+    show(got.turn, got.result);
+    suggest(got.turn, got.result);
+    remember(asked, [got.result]);
+  };
+  const ready = (row, questions) => {
+    for (const [key, ...choice] of questions) add(row, "button", { textContent: t(key), onclick: () => calculate(t(key), ...choice) });
+  };
+  ready(examples, READY);
 
-  // The three menus always work, with or without a model, and answer at once when changed.
+  // The menus always work, with or without a model, and answer at once when changed.
   const menus = add(null, "div", { className: "row ask-menus", hidden: true });
   const own = add(examples, "button", { textContent: t("web.ask.menus"), "aria-expanded": "false", onclick: () => {
     menus.hidden = !menus.hidden;
@@ -1429,20 +1466,28 @@ async function showAssistant(view) {
   } });
   examples.after(menus);
   const menu = key => add(add(menus, "label", {}, t(key) + " "), "select", { className: "ask-choice" });
-  const metricList = menu("web.ask.metric"), measureList = menu("web.ask.measure"), periodList = menu("web.period");
+  const metricList = menu("web.ask.metric"), measureList = menu("web.ask.measure"), periodList = menu("web.period"), sportList = menu("web.ask.sport");
   for (const [id, text] of Object.entries(found.labels.metrics)) add(metricList, "option", { value: id, textContent: text });
   for (const period of found.periods) add(periodList, "option", { value: period.id, textContent: period.label });
+  for (const sport of ["", ...found.sports]) add(sportList, "option", { value: sport, textContent: sport || t("web.ask.any_sport") });
   periodList.value = "last_7_days";
   const fillMeasures = metric => {
     // The measures menu only shows what the metric supports.
-    const before = measureList.value;
+    const chosen = measureList.value;
     measureList.replaceChildren(...found.supported[metric].map(measure =>
       add(null, "option", { value: measure, textContent: found.labels.measures[measure] })));
-    if (found.supported[metric].includes(before)) measureList.value = before;
+    if (found.supported[metric].includes(chosen)) measureList.value = chosen;
+    fillSports();
   };
-  const answerMenus = () => calculate("", metricList.value, measureList.value, periodList.value);
+  /** Only the sessions have a sport, and the nights after one. */
+  const fillSports = () => {
+    sportList.parentNode.hidden = !(SPORT_METRICS.includes(metricList.value) || measureList.value === "after_sport") || !found.sports.length;
+    if (sportList.parentNode.hidden) sportList.value = "";
+  };
+  const answerMenus = () => calculate("", metricList.value, measureList.value, periodList.value, sportList.value);
   metricList.onchange = () => { fillMeasures(metricList.value); answerMenus(); };
-  measureList.onchange = periodList.onchange = answerMenus;
+  measureList.onchange = () => { fillSports(); answerMenus(); };
+  periodList.onchange = sportList.onchange = answerMenus;
   fillMeasures(metricList.value);
 
   const send = async () => {
@@ -1451,25 +1496,33 @@ async function showAssistant(view) {
     button.disabled = true;
     question.value = "";
     try {
-      const result = await answer(asked, () => api(`${base()}/ask`, { question: asked, model: chosenModel(found.models) }));
-      if (!result) return;
+      const got = await answer(asked, () => api(`${base()}/ask`, { question: asked, model: chosenModel(found.models), before }));
+      if (!got) return;
+      const { turn, result } = got;
       if (result.calculations.length) {
-        result.calculations.forEach(show);
+        result.calculations.forEach(one => show(turn, one));
         // The menus take the first calculation: a misread question is corrected with one click.
         const first = result.calculations[0];
         metricList.value = first.metric;
         fillMeasures(first.metric);
         measureList.value = first.measure;
+        fillSports();
         periodList.value = first.period;
+        sportList.value = first.sport ?? "";
+        suggest(turn, first);
+        remember(asked, result.calculations);
       } else {
-        add(out, "p", { className: "ask-result", textContent: t("web.ask.not_measured") });
+        turn.parentNode.querySelectorAll(".ask-next").forEach(old => old.remove());
+        add(turn, "p", { className: "ask-result", textContent: t(result.help ? "web.ask.help" : "web.ask.not_measured") });
+        ready(add(turn, "div", { className: "row ask-examples ask-next" }), MORE);
       }
-      const details = add(out, "details", { className: "ask-received small" });
+      const details = add(turn, "details", { className: "ask-received small" });
       add(details, "summary", { textContent: t("web.ask.received") });
       add(details, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
       add(details, "pre", { className: "ask-facts", textContent: result.sent });
     } finally {
       button.disabled = false;
+      question.focus();
     }
   };
   button.onclick = send;

@@ -395,8 +395,12 @@ class App:
         ids = answers.periods(data.days(root), data.sessions(root, i18n.language()), date.today())
         return [period for period in ids if period not in answers.PERIODS]
 
+    def _ask_sports(self, serial: str) -> list[str]:
+        """The sports with sessions on this device: the only ones the model may name."""
+        return answers.sports(data.sessions(data.device_dir(self.root, serial), i18n.language()))
+
     def ask_menu(self, serial: str) -> dict:
-        """The menus of the Questions tab. The error concerns the AI only: the menus always work."""
+        """The menus of the assistant. The error concerns the AI only: the menus always work."""
         root = data.device_dir(self.root, serial)
         days, sessions = data.days(root), data.sessions(root, i18n.language())
         try:
@@ -411,6 +415,7 @@ class App:
                 {"id": period, "label": answers.period_label(period)}
                 for period in answers.periods(days, sessions, date.today())
             ],
+            "sports": answers.sports(sessions),
             "models": found,
             "error": error,
         }
@@ -418,27 +423,28 @@ class App:
     def ask_question(self, serial: str, change: dict) -> dict:
         if (
             not isinstance(change, dict)
-            or set(change) != {"question", "model"}
+            or set(change) - {"before"} != {"question", "model"}
             or not isinstance(change["question"], str)
             or (change["model"] is not None and not isinstance(change["model"], str))
         ):
             raise ValueError(t("error.request"))
         root = data.device_dir(self.root, serial)
         # Deliberately no app.lock: a local model must not block watch conversations.
-        result = ask.understand(change["question"], self._ask_months(serial), change["model"])
-        calculations = [answers.calculate(root, c["metric"], c["measure"], c["period"]) for c in result["calculations"]]
-        return {"model": result["model"], "calculations": calculations, "sent": result["sent"]}
+        months, sports = self._ask_months(serial), self._ask_sports(serial)
+        result = ask.understand(change["question"], months, change["model"], sports, change.get("before"))
+        calculations = [answers.calculate(root, **choice) for choice in result["calculations"]]
+        return {**result, "calculations": calculations}
 
     def answer(self, serial: str, change: dict) -> dict:
         """One calculation, chosen with the menus: no AI involved."""
         if (
             not isinstance(change, dict)
-            or set(change) != {"metric", "measure", "period"}
-            or not all(isinstance(change[key], str) for key in ("metric", "measure", "period"))
+            or set(change) - {"sport"} != {"metric", "measure", "period"}
+            or not all(isinstance(value, str) for value in change.values())
         ):
             raise ValueError(t("error.request"))
         root = data.device_dir(self.root, serial)
-        return answers.calculate(root, change["metric"], change["measure"], change["period"])
+        return answers.calculate(root, **change)
 
     def report(self, serial: str, query: dict) -> dict:
         root = data.device_dir(self.root, serial)

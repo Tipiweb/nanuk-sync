@@ -46,10 +46,34 @@ METRICS = (
     "session_time",
     "session_distance",
     "session_hr",
+    "calories",
+    "weight",
+    "overview",
 )
-MEASURES = ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list")
-PERIODS = ("last_day", "last_7_days", "last_28_days", "this_year", "everything")
+MEASURES = (
+    "judge",
+    "average",
+    "total",
+    "highest",
+    "lowest",
+    "compare_with_before",
+    "list",
+    "by_weekday",
+    "after_sport",
+)
+PERIODS = (
+    "last_day",
+    "yesterday",
+    "last_7_days",
+    "previous_7_days",
+    "last_28_days",
+    "last_90_days",
+    "this_year",
+    "everything",
+)
 MONTHS = ["2026-11", "2026-05"]
+SPORTS = ["Running", "Cycling"]
+RELATIVE = ["this_month", "previous_month"]
 SUPPORTED = {
     "sleep": ("judge", "average", "highest", "lowest", "compare_with_before", "list"),
     "bedtime": ("average", "highest", "lowest", "compare_with_before", "list"),
@@ -63,6 +87,9 @@ SUPPORTED = {
     "session_time": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
     "session_distance": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
     "session_hr": ("average", "highest", "lowest", "list"),
+    "calories": ("average", "total"),
+    "weight": ("average", "list"),
+    "overview": ("judge",),
 }
 SOURCE = "https://invented.invalid/advice"
 
@@ -90,8 +117,11 @@ def fake_answers() -> types.ModuleType:
     def period_label(period):
         return period if period in PERIODS else f"Month {period}"
 
-    def calculate(root, metric, measure, period, today=None):
-        if metric not in METRICS or (period not in PERIODS and period not in MONTHS):
+    def sports(sessions):
+        return list(SPORTS)
+
+    def calculate(root, metric, measure, period, today=None, sport=None):
+        if metric not in METRICS or (period not in PERIODS and period not in MONTHS) or sport not in (None, *SPORTS):
             raise ValueError(i18n.t("error.request"))
         kept = SUPPORTED[metric]
         if measure not in kept:
@@ -100,7 +130,8 @@ def fake_answers() -> types.ModuleType:
             "metric": metric,
             "measure": measure,
             "period": period,
-            "understood": f"{metric} · {measure} · {period}",
+            "sport": sport,
+            "understood": f"{metric} · {measure} · {period}" + (f" · {sport}" if sport else ""),
             "first": None,
             "last": None,
             "count": 1,
@@ -115,6 +146,7 @@ def fake_answers() -> types.ModuleType:
     module.labels = labels
     module.period_label = period_label
     module.calculate = calculate
+    module.sports = sports
     return module
 
 
@@ -283,6 +315,10 @@ class FakeOllama:
         return [request for request in self.requests if request[0] == "POST"]
 
 
+def choice(metric, measure, period, sport=None) -> dict:
+    return {"metric": metric, "measure": measure, "period": period, "sport": sport}
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -304,52 +340,63 @@ class PromptTest(Base):
     """The prompt: only names and months, never a value, a date or a serial."""
 
     def messages(self, question, months, today=date(2026, 12, 30)):
-        return json.loads(ask.prompt(question, months, today))
+        return json.loads(ask.prompt(question, months, today=today))
 
     def test_only_names_and_months_are_sent(self):
         self.make_data()
-        text = ask.prompt("How did I sleep?", MONTHS, date(2026, 12, 30))
+        text = ask.prompt("How did I sleep?", MONTHS, SPORTS, today=date(2026, 12, 30))
         for secret in (SERIAL, DEVICE_NAME, SESSION_NAME, "8000", "2026-11-24", "7 h 20", "12.50", "12.345678"):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, text)
         messages = json.loads(text)
-        self.assertEqual([m["role"] for m in messages], ["system"] + ["user", "assistant"] * 8 + ["user"])
+        self.assertEqual([m["role"] for m in messages[1:]], ["user", "assistant"] * (len(messages) // 2 - 1) + ["user"])
+        self.assertEqual(messages[0]["role"], "system")
         self.assertEqual(messages[-1], {"role": "user", "content": "How did I sleep?"})
         system = messages[0]["content"]
         self.assertIn("Traduisez", system)
         self.assertIn("2026-12-30", system)
         self.assertIn("novembre 2026 = 2026-11", system)
         self.assertIn("mai 2026 = 2026-05", system)
+        self.assertIn("sport : any, Running, Cycling.", system)
         self.assertIn("last_day", system)
         self.assertNotIn("last_night_or_day", system)
         for metric in METRICS:
             with self.subTest(metric=metric):
                 self.assertIn(f"- {metric} :", system)
 
-    def test_examples_use_the_months_that_hold_data(self):
+    def test_examples_use_offered_months(self):
         messages = self.messages("Question ?", MONTHS)
         for message in messages:
             if message["role"] == "assistant":
                 for calculation in json.loads(message["content"])["calculations"]:
                     with self.subTest(calculation=calculation):
-                        self.assertIn(calculation["period"], [*PERIODS, *MONTHS])
-                        self.assertIn(calculation["metric"], [*METRICS, "not_measured"])
+                        self.assertIn(calculation["period"], [*PERIODS, *RELATIVE, "2026-10"])
+                        self.assertIn(calculation["metric"], [*METRICS, "help", "not_measured"])
                         self.assertIn(calculation["measure"], MEASURES)
         questions = "\n".join(m["content"] for m in messages if m["role"] == "user")
-        self.assertIn("novembre", questions)
-        self.assertIn("mai", questions)
-        self.assertIn("May", questions)
+        # Today is in December: "in November" would also be the previous month, so the examples name October.
+        self.assertIn("en octobre", questions)
+        self.assertIn("in October", questions)
+        self.assertNotIn("novembre", questions)
 
-    def test_examples_without_any_month(self):
+    def test_the_last_twelve_months_are_offered_even_without_data(self):
+        system = self.messages("Question ?", ["2024-03", "2026-05"], date(2026, 6, 17))[0]["content"]
+        offered = system.split("Mois disponibles : ")[1].split(".\n")[0].split(", ")
+        self.assertEqual(len(offered), 13)
+        self.assertEqual(offered[0], "juin 2026 = 2026-06")
+        self.assertEqual(offered[-2:], ["juillet 2025 = 2025-07", "mars 2024 = 2024-03"])
+        # A month with data is not told apart: the model does not learn when the watch was worn.
+        self.assertEqual(system, self.messages("Question ?", ["2024-03"], date(2026, 6, 17))[0]["content"])
+
+    def test_examples_without_any_data(self):
         messages = self.messages("Question ?", [])
-        self.assertIn("Mois disponibles : aucun", messages[0]["content"])
         doubles = []
         for message in messages:
             if message["role"] == "assistant":
                 calculations = json.loads(message["content"])["calculations"]
                 for calculation in calculations:
                     with self.subTest(calculation=calculation):
-                        self.assertIn(calculation["period"], PERIODS)
+                        self.assertIn(calculation["period"], [*PERIODS, *RELATIVE, "2026-10"])
                 if len(calculations) == 2:
                     doubles.append(calculations)
         # the two-calculation example still shows two different periods
@@ -381,6 +428,33 @@ class PromptTest(Base):
             with self.subTest(months=months), self.assertRaises(ValueError):
                 ask.prompt("Question ?", months)
 
+    def test_the_question_before_is_sent_like_an_example(self):
+        choice = {"metric": "session_distance", "measure": "total", "period": "2026-05", "sport": "Cycling"}
+        before = {"question": "How far by bike in May?", "calculations": [choice]}
+        messages = json.loads(ask.prompt("And on foot?", MONTHS, SPORTS, before))
+        self.assertEqual(messages[-3], {"role": "user", "content": "How far by bike in May?"})
+        self.assertEqual(json.loads(messages[-2]["content"]), {"calculations": [choice]})
+        # A month without data can have been asked; no sport is None outside and "any" for the model.
+        before["calculations"] = [{**choice, "period": "2026-12", "sport": None}]
+        messages = json.loads(ask.prompt("And in May?", MONTHS, SPORTS, before))
+        self.assertEqual(json.loads(messages[-2]["content"])["calculations"][0]["sport"], "any")
+
+    def test_a_bad_question_before_is_refused(self):
+        choice = {"metric": "sleep", "measure": "average", "period": "2026-05", "sport": None}
+        for before in (
+            "sleep",
+            {"question": "Question ?"},
+            {"question": "", "calculations": [choice]},
+            {"question": "Question ?", "calculations": []},
+            {"question": "Question ?", "calculations": [choice] * 4},
+            {"question": "Question ?", "calculations": [{**choice, "value": 420}]},
+            {"question": "Question ?", "calculations": [{**choice, "metric": "secret"}]},
+            {"question": "Question ?", "calculations": [{**choice, "period": 3}]},
+            {"question": "Question ?", "calculations": [{**choice, "sport": "Chess"}]},
+        ):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                ask.prompt("And now?", MONTHS, SPORTS, before)
+
 
 class OllamaBase(Base):
     def setUp(self):
@@ -391,6 +465,8 @@ class OllamaBase(Base):
         self.enterContext(mock.patch.object(ask, "PORT", self.fake.server.server_port))
 
     def chat(self, calculations):
+        """What the model answers; no sport unless the test names one."""
+        calculations = [{"sport": "any", **c} for c in calculations]
         self.fake.chat_response = (200, {"message": {"content": json.dumps({"calculations": calculations})}})
 
 
@@ -399,7 +475,8 @@ class UnderstandTest(OllamaBase):
         self.chat([{"metric": "sleep", "measure": "average", "period": "last_7_days"}])
         result = ask.understand("  How did I sleep?  ", MONTHS)
         self.assertEqual(result["model"], "large:latest")
-        self.assertEqual(result["calculations"], [{"metric": "sleep", "measure": "average", "period": "last_7_days"}])
+        self.assertEqual(result["calculations"], [choice("sleep", "average", "last_7_days")])
+        self.assertFalse(result["help"])
         sent = json.loads(result["sent"])
         self.assertEqual(sent[-1], {"role": "user", "content": "How did I sleep?"})
         posts = self.fake.posts()
@@ -408,24 +485,28 @@ class UnderstandTest(OllamaBase):
         payload = posts[0][2]
         self.assertEqual(payload["model"], "large:latest")
         self.assertFalse(payload["stream"])
-        self.assertEqual(payload["options"], {"temperature": 0, "num_ctx": 4096})
-        self.assertEqual(len(payload["messages"]), 18)
+        self.assertEqual(payload["options"], {"temperature": 0, "num_ctx": 8192})
+        self.assertEqual(payload["messages"], sent)
         array = payload["format"]["properties"]["calculations"]
         self.assertEqual((array["minItems"], array["maxItems"]), (1, 3))
         self.assertEqual(payload["format"]["required"], ["calculations"])
         properties = array["items"]["properties"]
-        self.assertEqual(properties["metric"]["enum"], [*METRICS, "not_measured"])
+        self.assertEqual(properties["metric"]["enum"], [*METRICS, "help", "not_measured"])
         self.assertEqual(properties["measure"]["enum"], list(MEASURES))
-        self.assertEqual(properties["period"]["enum"], [*PERIODS, *MONTHS])
-        self.assertEqual(array["items"]["required"], ["metric", "measure", "period"])
+        offered = ask._offered_months(MONTHS, date.today())
+        self.assertLess(set(MONTHS), set(offered))
+        self.assertEqual(properties["period"]["enum"], [*PERIODS, *RELATIVE, *offered])
+        self.assertEqual(properties["sport"]["enum"], ["any"])  # no sport was given
+        self.assertEqual(array["items"]["required"], ["metric", "measure", "period", "sport"])
         # the question is stripped before it is sent
         self.assertNotIn("  How did I sleep?  ", json.dumps(payload["messages"]))
 
     def test_choices_are_checked_against_the_lists(self):
         cases = [
-            ("metric outside the list", {"metric": "weight", "measure": "average", "period": "last_7_days"}),
+            ("metric outside the list", {"metric": "mood", "measure": "average", "period": "last_7_days"}),
             ("measure outside the list", {"metric": "sleep", "measure": "mean", "period": "last_7_days"}),
-            ("month without data", {"metric": "sleep", "measure": "average", "period": "2026-01"}),
+            ("old month without data", {"metric": "sleep", "measure": "average", "period": "2020-01"}),
+            ("sport without data", {"metric": "sessions", "measure": "total", "period": "this_year", "sport": "Chess"}),
             ("old period name", {"metric": "sleep", "measure": "average", "period": "last_night_or_day"}),
         ]
         for name, calculation in cases:
@@ -476,11 +557,56 @@ class UnderstandTest(OllamaBase):
         result = ask.understand("Question ?", MONTHS)
         self.assertEqual(
             result["calculations"],
+            [choice("sleep", "average", "last_7_days"), choice("steps", "total", "2026-11")],
+        )
+
+    def test_months_named_by_their_place_and_sports(self):
+        self.chat(
             [
-                {"metric": "sleep", "measure": "average", "period": "last_7_days"},
-                {"metric": "steps", "measure": "total", "period": "2026-11"},
+                {"metric": "sessions", "measure": "total", "period": "this_month", "sport": "Running"},
+                {"metric": "sessions", "measure": "total", "period": "previous_month", "sport": "Running"},
+                {"metric": "steps", "measure": "total", "period": "this_year", "sport": "Running"},
+            ]
+        )
+        with mock.patch.object(ask, "date", mock.Mock(wraps=date, today=lambda: date(2026, 1, 31))):
+            found = ask.understand("More runs than last month?", MONTHS, sports=SPORTS)["calculations"]
+        # The steps of a day have no sport.
+        self.assertEqual(
+            found,
+            [
+                choice("sessions", "total", "2026-01", "Running"),
+                choice("sessions", "total", "2025-12", "Running"),
+                choice("steps", "total", "this_year"),
             ],
         )
+
+    def test_three_metrics_at_once_are_an_overview(self):
+        self.chat([{"metric": m, "measure": "average", "period": "last_day"} for m in ("sleep", "steps", "night_hr")])
+        found = ask.understand("I feel tired, look at my data", MONTHS)["calculations"]
+        self.assertEqual(found, [choice("overview", "judge", "last_7_days")])
+        self.chat([{"metric": m, "measure": "average", "period": "last_day"} for m in ("sleep", "steps")])
+        self.assertEqual(len(ask.understand("Sleep and steps?", MONTHS)["calculations"]), 2)
+
+    def test_a_comparison_already_says_the_average(self):
+        compare = choice("session_hr", "compare_with_before", "last_28_days", "Running")
+        average = {**compare, "measure": "average"}
+        self.chat([average, compare, {**average, "sport": "Cycling"}])
+        found = ask.understand("Higher heart rate than before?", MONTHS, sports=SPORTS)["calculations"]
+        self.assertEqual(found, [compare, {**average, "sport": "Cycling"}])
+
+    def test_the_sport_before_a_night(self):
+        after = {"metric": "sleep", "measure": "after_sport", "period": "everything", "sport": "Cycling"}
+        self.chat([after])
+        self.assertEqual(ask.understand("Better after cycling?", MONTHS, sports=SPORTS)["calculations"], [after])
+
+    def test_help_only_when_there_is_nothing_to_compute(self):
+        helping = {"metric": "help", "measure": "judge", "period": "last_7_days"}
+        self.chat([helping])
+        result = ask.understand("What can you do?", MONTHS)
+        self.assertEqual((result["help"], result["calculations"]), (True, []))
+        self.chat([helping, {"metric": "sleep", "measure": "judge", "period": "last_day"}])
+        result = ask.understand("Hello, did I sleep well?", MONTHS)
+        self.assertEqual((result["help"], result["calculations"]), (False, [choice("sleep", "judge", "last_day")]))
 
     def test_two_compared_periods_are_shown_side_by_side(self):
         one = {"metric": "sleep", "measure": "compare_with_before", "period": MONTHS[0]}
@@ -489,7 +615,7 @@ class UnderstandTest(OllamaBase):
         found = ask.understand("Better in this month or that one?", MONTHS)["calculations"]
         self.assertEqual([(c["measure"], c["period"]) for c in found], [("average", MONTHS[0]), ("average", MONTHS[1])])
         self.chat([one])  # one period alone is compared with the one before it
-        self.assertEqual(ask.understand("More than before?", MONTHS)["calculations"], [one])
+        self.assertEqual(ask.understand("More than before?", MONTHS)["calculations"], [{**one, "sport": None}])
 
     def test_all_not_measured_means_nothing_to_compute(self):
         self.chat([{"metric": "not_measured", "measure": "judge", "period": "last_7_days"}])
@@ -501,7 +627,7 @@ class UnderstandTest(OllamaBase):
             [
                 {"metric": "sleep", "measure": "average", "period": "last_7_days"},
                 {"metric": "steps", "measure": "total", "period": "last_7_days"},
-                {"metric": "active", "measure": "total", "period": "last_7_days"},
+                {"metric": "active", "measure": "total", "period": "last_28_days"},
                 {"metric": "sessions", "measure": "total", "period": "last_28_days"},
                 {"metric": "night_hr", "measure": "average", "period": "last_28_days"},
             ]
@@ -637,11 +763,21 @@ class CliTest(OllamaBase):
         self.assertIn("Sleep", out)
         self.assertIn("Model: large:latest", out)
 
+    def test_help_in_the_terminal(self):
+        self.chat([{"metric": "help", "measure": "judge", "period": "last_7_days"}])
+        code, out, _err = self.invoke_cli("What", "can", "you", "do?")
+        self.assertEqual(code, 0)
+        self.assertIn("I answer with the data copied from your watch", out)
+        self.assertNotIn("The watch does not measure that", out)
+
     def test_menu_mode_without_any_ai(self):
         code, out, err = self.invoke_cli("--metric", "sleep")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("sleep · judge · last_7_days", out)  # first supported measure, default period
         self.assertEqual(self.fake.requests, [])  # no network at all
+        code, out, err = self.invoke_cli("--metric", "sessions", "--measure", "total", "--sport", "Running")
+        self.assertEqual(code, 0)
+        self.assertIn("sessions · total · last_7_days · Running", out)
         code, out, err = self.invoke_cli("--metric", "sleep", "--measure", "average", "--period", "2026-05")
         self.assertEqual(code, 0)
         self.assertIn("sleep · average · 2026-05", out)
@@ -649,7 +785,9 @@ class CliTest(OllamaBase):
 
     def test_menu_mode_refuses_bad_choices(self):
         for argv in (
-            ("--metric", "weight"),
+            ("--metric", "mood"),
+            ("--metric", "sessions", "--sport", "Chess"),
+            ("--sport", "Running"),
             ("--metric", "sleep", "--measure", "mean"),
             ("--metric", "sleep", "--period", "2026-01"),
             ("--measure", "average"),
@@ -667,7 +805,7 @@ class CliTest(OllamaBase):
     def test_prompt_mode_prints_exactly_what_would_be_sent(self):
         code, out, err = self.invoke_cli("--prompt", "How", "did", "I", "sleep?")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, ask.prompt("How did I sleep?", MONTHS, date.today()) + "\n")
+        self.assertEqual(out, ask.prompt("How did I sleep?", MONTHS, SPORTS) + "\n")
         self.assertIn("Traduisez", out)
         self.assertNotIn(SERIAL, out)
         self.assertEqual(self.fake.requests, [])
@@ -723,6 +861,7 @@ class WebTest(OllamaBase):
         self.assertEqual(status, 200)
         self.assertIsNone(found["error"])
         self.assertEqual(found["models"], SHOWN)
+        self.assertEqual(found["sports"], SPORTS)
         self.assertEqual(found["supported"]["sleep"], list(SUPPORTED["sleep"]))
         self.assertEqual(set(found["labels"]), {"metrics", "measures", "periods"})
         self.assertIn("sleep", found["labels"]["metrics"])
@@ -759,6 +898,15 @@ class WebTest(OllamaBase):
         self.assertIn("How did I sleep?", found["sent"])
         self.assertEqual(self.fake.posts()[0][2]["model"], "small:latest")
 
+    def test_question_endpoint_with_the_question_before(self):
+        self.chat([{"metric": "sleep", "measure": "average", "period": "2026-05"}])
+        before = {"question": "How did I sleep?", "calculations": [choice("sleep", "average", "last_7_days")]}
+        body = {"question": "And in May?", "model": None, "before": before}
+        status, found = self.request("POST", f"/api/{SERIAL}/ask", body)
+        self.assertEqual(status, 200)
+        self.assertFalse(found["help"])
+        self.assertEqual(self.fake.posts()[0][2]["messages"][-3]["content"], "How did I sleep?")
+
     def test_question_endpoint_nothing_measured(self):
         self.chat([{"metric": "not_measured", "measure": "judge", "period": "last_7_days"}])
         status, found = self.request("POST", f"/api/{SERIAL}/ask", {"question": "Am I ill?", "model": None})
@@ -771,6 +919,9 @@ class WebTest(OllamaBase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(found["understood"], "sleep · average · 2026-05")
+        body = {"metric": "sessions", "measure": "total", "period": "this_year", "sport": "Cycling"}
+        status, found = self.request("POST", f"/api/{SERIAL}/answer", body)
+        self.assertEqual((status, found["sport"]), (200, "Cycling"))
         # a measure the metric does not support is replaced by the first supported one
         status, found = self.request(
             "POST", f"/api/{SERIAL}/answer", {"metric": "bedtime", "measure": "judge", "period": "last_7_days"}
@@ -779,7 +930,7 @@ class WebTest(OllamaBase):
         self.assertEqual(found["measure"], SUPPORTED["bedtime"][0])
         self.assertEqual(found["understood"], f"bedtime · {SUPPORTED['bedtime'][0]} · last_7_days")
         for body in (
-            {"metric": "weight", "measure": "average", "period": "last_7_days"},
+            {"metric": "mood", "measure": "average", "period": "last_7_days"},
             {"metric": "sleep", "measure": "average", "period": "2026-01"},
         ):
             with self.subTest(body=body):
@@ -795,6 +946,7 @@ class WebTest(OllamaBase):
             {"question": 3, "model": None},
             {"question": "bad model", "model": 3},
             {"question": "extra", "model": None, "extra": True},
+            {"question": "bad before", "model": None, "before": {"question": "x"}},
             {"question": "", "model": None},
             {"question": "x" * 2001, "model": None},
         ]
@@ -810,6 +962,7 @@ class WebTest(OllamaBase):
             [],
             {"metric": "sleep", "measure": "average"},
             {"metric": "sleep", "measure": "average", "period": 3},
+            {"metric": "sessions", "measure": "total", "period": "this_year", "sport": None},
             {"metric": "sleep", "measure": "average", "period": "last_7_days", "extra": True},
         ]
         for body in answers:
@@ -823,9 +976,9 @@ class WebTest(OllamaBase):
         self.assertEqual(status, 404)
 
     def test_model_wait_does_not_hold_app_lock(self):
-        def checking(question, months, model):
+        def checking(question, months, model, sports, before):
             self.assertFalse(self.app.lock.locked())
-            return {"model": "small:latest", "calculations": [], "sent": "invented"}
+            return {"model": "small:latest", "calculations": [], "help": False, "sent": "invented"}
 
         with mock.patch.object(ask, "understand", side_effect=checking):
             found = self.app.ask_question(SERIAL, {"question": "Question", "model": "small:latest"})

@@ -176,12 +176,14 @@ Hardware-key plugins have not been tested on a real key.
 
 ### Questions about your data
 
-`nanuk ask` and the assistant of the *Home* tab compute an answer from three choices: a measurement, a calculation and a period. The menus
-need no AI: `nanuk ask --metric sleep --period last_28_days`. To ask in your own words, install [Ollama](https://ollama.com) and
-a model yourself; Nanuk never downloads one. The model, on your computer only, then just makes the three choices: it receives
-your question, the names of the measurements and the months that hold data, never a value, and it writes nothing that is shown.
-`nanuk ask --prompt "…"` prints exactly what it would get. It can still misread a question: each answer starts with what was
-understood, and the menus correct it. This is not medical advice.
+`nanuk ask` and the assistant of the *Home* tab compute an answer from a few choices: a measurement, a calculation, a
+period and, for the sessions, a sport. The menus need no AI: `nanuk ask --metric sleep --period last_28_days`. To ask in
+your own words ("how am I doing?", "do I sleep better after sport?", then "and in May?"), install
+[Ollama](https://ollama.com) and a model yourself; Nanuk never downloads one. The model, on your computer only, then just
+makes these choices: it receives your question and the one before, the names of the measurements and of your sports, and
+the months it can choose, never a value, and it writes nothing that is shown. `nanuk ask --prompt "…"` prints exactly
+what it would get. It can still misread a question: each answer starts with what was understood, and the menus correct
+it. This is not medical advice.
 
 ### Privacy
 

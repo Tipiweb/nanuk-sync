@@ -350,7 +350,7 @@ def cmd_ask(args) -> None:
             print(t("cli.ask.model_line", name=model["name"], size=f"{model['size'] / 1e9:.1f}"))
         return
     root = copied_dir(args)
-    if args.metric is not None or args.measure is not None or args.period is not None:
+    if any(choice is not None for choice in (args.metric, args.measure, args.period, args.sport)):
         # Without any AI: the person chooses the calculation.
         if args.metric is None or args.question or args.model or args.prompt:
             raise ValueError(t("error.request"))
@@ -359,19 +359,23 @@ def cmd_ask(args) -> None:
         measure = args.measure or answers.supported(args.metric)[0]
         if measure not in answers.MEASURES:
             raise ValueError(t("error.request"))
-        _print_calculation(answers.calculate(root, args.metric, measure, args.period or "last_7_days"))
+        _print_calculation(
+            answers.calculate(root, args.metric, measure, args.period or "last_7_days", sport=args.sport)
+        )
         return
     question = " ".join(args.question)
     months = _ask_months(root)
+    sports = answers.sports(data.sessions(root, i18n.language()))
     if args.prompt:
-        print(ask.prompt(question, months))
+        print(ask.prompt(question, months, sports))
         return
     print(t("cli.ask.thinking"), file=sys.stderr, flush=True)
-    result = ask.understand(question, months, args.model)
+    result = ask.understand(question, months, args.model, sports)
     for calculation in result["calculations"]:
-        found = answers.calculate(root, calculation["metric"], calculation["measure"], calculation["period"])
-        _print_calculation(found)
-    if not result["calculations"]:
+        _print_calculation(answers.calculate(root, **calculation))
+    if result["help"]:
+        print(t("web.ask.help"))
+    elif not result["calculations"]:
         print(t("cli.ask.not_measured", metrics=", ".join(answers.labels()["metrics"].values())))
     print(t("cli.ask.model_used", model=result["model"]))
     print(t("cli.ask.computed"))
@@ -774,6 +778,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--metric", help=t("cli.help.ask_metric"))
     c.add_argument("--measure", help=t("cli.help.ask_measure"))
     c.add_argument("--period", help=t("cli.help.ask_period"))
+    c.add_argument("--sport", help=t("cli.help.ask_sport"))
     group = c.add_mutually_exclusive_group()
     group.add_argument("--models", action="store_true", help=t("cli.help.ask_models"))
     group.add_argument("--prompt", action="store_true", help=t("cli.help.ask_prompt"))

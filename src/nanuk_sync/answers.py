@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from statistics import fmean
 
-from . import data, i18n, trends
+from . import data, i18n, trends, weight
 from .i18n import t
 
 METRICS = (
@@ -32,9 +32,35 @@ METRICS = (
     "session_time",
     "session_distance",
     "session_hr",
+    "deep",
+    "rem",
+    "breathing",
+    "distance",
+    "calories",
+    "weight",
+    "overview",
 )
-MEASURES = ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list")
-PERIODS = ("last_day", "last_7_days", "last_28_days", "this_year", "everything")
+MEASURES = (
+    "judge",
+    "average",
+    "total",
+    "highest",
+    "lowest",
+    "compare_with_before",
+    "list",
+    "by_weekday",
+    "after_sport",
+)
+PERIODS = (
+    "last_day",
+    "yesterday",
+    "last_7_days",
+    "previous_7_days",
+    "last_28_days",
+    "last_90_days",
+    "this_year",
+    "everything",
+)
 
 # Every text key appears here or at its call site as a whole quoted word, so
 # that the test which compares the locale files with the code finds them.
@@ -51,6 +77,13 @@ _METRIC_KEYS = {
     "session_time": "answers.metric.session_time",
     "session_distance": "answers.metric.session_distance",
     "session_hr": "answers.metric.session_hr",
+    "deep": "answers.metric.deep",
+    "rem": "answers.metric.rem",
+    "breathing": "answers.metric.breathing",
+    "distance": "answers.metric.distance",
+    "calories": "answers.metric.calories",
+    "weight": "answers.metric.weight",
+    "overview": "answers.metric.overview",
 }
 _MEASURE_KEYS = {
     "judge": "answers.measure.judge",
@@ -60,11 +93,16 @@ _MEASURE_KEYS = {
     "lowest": "answers.measure.lowest",
     "compare_with_before": "answers.measure.compare_with_before",
     "list": "answers.measure.list",
+    "by_weekday": "answers.measure.by_weekday",
+    "after_sport": "answers.measure.after_sport",
 }
 _PERIOD_KEYS = {
     "last_day": "answers.period.last_day",
+    "yesterday": "answers.period.yesterday",
     "last_7_days": "answers.period.last_7_days",
+    "previous_7_days": "answers.period.previous_7_days",
     "last_28_days": "answers.period.last_28_days",
+    "last_90_days": "answers.period.last_90_days",
     "this_year": "answers.period.this_year",
     "everything": "answers.period.everything",
 }
@@ -81,24 +119,102 @@ _UNIT_KEYS = {
     "session_time": "answers.unit.sessions",
     "session_distance": "answers.unit.sessions",
     "session_hr": "answers.unit.sessions",
+    "deep": "answers.unit.nights",
+    "rem": "answers.unit.nights",
+    "breathing": "answers.unit.nights",
+    "distance": "answers.unit.days",
+    "calories": "answers.unit.days",
+    "weight": "answers.unit.weigh_ins",
+    "overview": "answers.unit.days",
 }
 
 # The measures that make sense for each metric, judge first when it exists.
 # wake, session_distance and session_hr have no judge; sessions has no average
 # and no highest or lowest; clock times and heart rates have no total.
 _SUPPORTED = {
-    "sleep": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
-    "bedtime": ("judge", "average", "highest", "lowest", "compare_with_before", "list"),
-    "wake": ("average", "highest", "lowest", "compare_with_before", "list"),
-    "interruptions": ("judge", "average", "highest", "lowest", "compare_with_before", "list"),
-    "night_hr": ("judge", "average", "highest", "lowest", "compare_with_before", "list"),
-    "night_hrv": ("judge", "average", "highest", "lowest", "compare_with_before", "list"),
-    "steps": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
-    "active": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
-    "sessions": ("judge", "total", "compare_with_before", "list"),
+    "sleep": (
+        "judge",
+        "average",
+        "total",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+        "after_sport",
+    ),
+    "bedtime": (
+        "judge",
+        "average",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+        "after_sport",
+    ),
+    "wake": ("average", "highest", "lowest", "compare_with_before", "list", "by_weekday"),
+    "interruptions": (
+        "judge",
+        "average",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+        "after_sport",
+    ),
+    "night_hr": (
+        "judge",
+        "average",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+        "after_sport",
+    ),
+    "night_hrv": (
+        "judge",
+        "average",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+        "after_sport",
+    ),
+    "steps": (
+        "judge",
+        "average",
+        "total",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+    ),
+    "active": (
+        "judge",
+        "average",
+        "total",
+        "highest",
+        "lowest",
+        "compare_with_before",
+        "list",
+        "by_weekday",
+    ),
+    "sessions": ("judge", "total", "compare_with_before", "list", "by_weekday"),
     "session_time": ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
     "session_distance": ("average", "total", "highest", "lowest", "compare_with_before", "list"),
     "session_hr": ("average", "highest", "lowest", "compare_with_before", "list"),
+    "deep": ("average", "highest", "lowest", "compare_with_before", "list", "by_weekday", "after_sport"),
+    "rem": ("average", "highest", "lowest", "compare_with_before", "list", "by_weekday", "after_sport"),
+    "breathing": ("average", "highest", "lowest", "compare_with_before", "list", "by_weekday", "after_sport"),
+    "distance": ("average", "total", "highest", "lowest", "compare_with_before", "list", "by_weekday"),
+    "calories": ("average", "total", "highest", "lowest", "compare_with_before", "list", "by_weekday"),
+    "weight": ("average", "highest", "lowest", "compare_with_before", "list"),
+    "overview": ("judge",),
 }
 
 # The topics of trends.advice() that judge a metric. The topic sleep is the
@@ -117,10 +233,23 @@ _JUDGE_TOPICS = {
 
 _SESSION_METRICS = ("sessions", "session_time", "session_distance", "session_hr")
 _CLOCK_METRICS = ("bedtime", "wake")
-_DAY_SPAN = {"last_day": 1, "last_7_days": 7, "last_28_days": 28}
+_NIGHT_METRICS = ("sleep", "bedtime", "wake", "interruptions", "night_hr", "night_hrv", "deep", "rem", "breathing")
+_WORN_METRICS = ("steps", "active", "distance", "calories")
+_DAY_JUDGE_METRICS = ("sleep", "bedtime", "interruptions", "night_hr", "night_hrv", "steps", "active")
+_OVERVIEW_METRICS = ("sleep", "night_hr", "night_hrv", "steps", "active")
+_WEEKDAY_KEYS = (
+    "answers.weekday.1",
+    "answers.weekday.2",
+    "answers.weekday.3",
+    "answers.weekday.4",
+    "answers.weekday.5",
+    "answers.weekday.6",
+    "answers.weekday.7",
+)
+_DAY_SPAN = {"last_day": 1, "last_7_days": 7, "last_28_days": 28, "last_90_days": 90}
 # A comparison needs a previous period of the same length; these have none and
 # are compared as the last 28 days instead, and the answer says so.
-_NO_PREVIOUS = ("everything", "this_year", "last_day")
+_NO_PREVIOUS = ("everything", "this_year", "last_day", "yesterday")
 # A change smaller than this is about the same. These limits are our choice,
 # not published ones; night_hrv is compared in percent of the previous average.
 _SAME = {
@@ -132,9 +261,17 @@ _SAME = {
     "steps": 500,
     "active": 5,
     "session_hr": 2,
+    "deep": 10,
+    "rem": 10,
+    "breathing": 0.5,
+    "distance": 0.3,
+    "calories": 50,
+    "weight": 0.5,
 }
 _SAME_PERCENT = 5
 _MIN_COMPARE = 3  # values needed on each side of a comparison of averages
+_MIN_AFTER_SPORT = 5
+_MIN_WEEKDAY = 2
 _LIST_MAX = 31  # days or sessions shown by the list measure
 _TIES_MAX = 3  # dates shown when several days or sessions tie
 _MONTH = re.compile(r"(\d{4})-(\d{2})")
@@ -145,6 +282,12 @@ def supported(metric: str) -> tuple:
     if metric not in METRICS:
         raise ValueError(t("error.request"))
     return _SUPPORTED[metric]
+
+
+def sports(sessions: list) -> list[str]:
+    """The sports with sessions, most frequent first, then in name order."""
+    counts = {name: sum(s.sport == name for s in sessions) for name in {s.sport for s in sessions}}
+    return sorted(counts, key=lambda name: (-counts[name], name))
 
 
 # Two words for the extreme of a clock time or of a night; the other metrics
@@ -210,6 +353,14 @@ def _km(meters: float) -> str:
     return f"{meters / 1000:.2f}".replace(".", t("answers.decimal")) + " km"
 
 
+def _decimal(value: float, digits: int) -> str:
+    return f"{value:.{digits}f}".replace(".", t("answers.decimal"))
+
+
+def _kg(value: float) -> str:
+    return _decimal(value, 1) + " " + t("answers.unit.kg")
+
+
 def _wake_minutes(day) -> int:
     """A wake time as minutes after midnight; it is after midnight, but can be 12:30."""
     hours, minutes = map(int, day.sleep_end.split(":"))
@@ -233,8 +384,8 @@ class _Entry:
 def _day_entry(metric: str, day) -> _Entry | None:
     """The counted value of a day for a daily metric; None when the day does not count.
 
-    Steps and active minutes count only on days worn at least 10 waking hours,
-    the rule of trends.worn; the other metrics count when they were measured.
+    Steps, active minutes, distance and calories count only on days worn at
+    least 10 waking hours, the rule of trends.worn; the others count when measured.
     """
     when = date.fromisoformat(day.date)
     if metric == "sleep" and day.sleep_minutes is not None:
@@ -249,10 +400,20 @@ def _day_entry(metric: str, day) -> _Entry | None:
         return _Entry(when, day.night_hr)
     if metric == "night_hrv" and day.night_hrv is not None:
         return _Entry(when, day.night_hrv)
+    if metric == "deep" and day.deep_minutes is not None:
+        return _Entry(when, day.deep_minutes)
+    if metric == "rem" and day.rem_minutes is not None:
+        return _Entry(when, day.rem_minutes)
+    if metric == "breathing" and day.night_breathing is not None:
+        return _Entry(when, day.night_breathing)
     if metric == "steps" and day.steps is not None and trends.worn(day):
         return _Entry(when, day.steps)
     if metric == "active" and day.moderate_minutes is not None and trends.worn(day):
         return _Entry(when, trends.active(day))
+    if metric == "distance" and day.distance is not None and trends.worn(day):
+        return _Entry(when, day.distance)
+    if metric == "calories" and day.calories is not None and trends.worn(day):
+        return _Entry(when, day.calories)
     return None
 
 
@@ -263,7 +424,20 @@ def _raw_day_entry(metric: str, day) -> _Entry | None:
         return _Entry(when, day.steps)
     if metric == "active" and day.moderate_minutes is not None:
         return _Entry(when, trends.active(day))
+    if metric == "distance" and day.distance is not None:
+        return _Entry(when, day.distance)
+    if metric == "calories" and day.calories is not None:
+        return _Entry(when, day.calories)
     return None
+
+
+def _weight_entries(root: Path) -> list[_Entry]:
+    """The last weigh-in of each day, oldest day first."""
+    last = {}
+    for found in weight.read(root):
+        when = datetime.fromisoformat(found["time"]).date()
+        last[when] = _Entry(when, found["kg"])
+    return sorted(last.values(), key=lambda e: e.day)
 
 
 def _session_entry(metric: str, session) -> _Entry | None:
@@ -293,7 +467,7 @@ def _entries(metric: str, days: list, sessions: list, raw: bool = False) -> list
 
 
 def _format_value(metric: str, value: float) -> str:
-    if metric == "sleep":
+    if metric in ("sleep", "deep", "rem"):
         return trends._hours(value)
     if metric in _CLOCK_METRICS:
         return _clock(value)
@@ -303,6 +477,8 @@ def _format_value(metric: str, value: float) -> str:
         return f"{round(value)} bpm"
     if metric == "night_hrv":
         return f"{round(value)} ms"
+    if metric == "breathing":
+        return _decimal(value, 1) + " " + t("answers.unit.breathing")
     if metric == "steps":
         whole = round(value)
         return f"{i18n.number(whole)} {t('answers.unit.steps', n=whole)}"
@@ -310,7 +486,13 @@ def _format_value(metric: str, value: float) -> str:
         return i18n.number(round(value))
     if metric == "session_time":
         return trends._hours(value / 60)
-    return _km(value)  # session_distance
+    if metric in ("distance", "session_distance"):
+        return _km(value)
+    if metric == "calories":
+        return i18n.number(round(value)) + " " + t("answers.unit.kcal")
+    if metric == "weight":
+        return _kg(value)
+    return _km(value)
 
 
 def _mean(metric: str, chosen: list[_Entry]) -> float:
@@ -332,7 +514,7 @@ def _coverage(metric: str, first: date, last: date, count: int) -> str:
 
 def _worn_note(metric: str, left: int) -> list[dict]:
     """The note about the days left out by the worn rule, when there are some."""
-    if metric not in ("steps", "active") or left <= 0:
+    if metric not in _WORN_METRICS or left <= 0:
         return []
     return [_item("info", t("answers.left_out.worn", n=left))]
 
@@ -343,12 +525,26 @@ def _bounds(period: str, entries: list[_Entry], today: date) -> tuple[date | Non
     The relative periods end on the last day with data for the metric, not on
     today, because people wear the watch in periods.
     """
+    if period == "yesterday":
+        try:
+            high = today - timedelta(days=1)
+        except OverflowError:
+            raise ValueError(t("error.date_range")) from None
+        return high, high
     if period in _DAY_SPAN:
         if not entries:
             return None, None
         high = entries[-1].day
         try:
             return high - timedelta(days=_DAY_SPAN[period] - 1), high
+        except OverflowError:
+            raise ValueError(t("error.date_range")) from None
+    if period == "previous_7_days":
+        if not entries:
+            return None, None
+        try:
+            high = entries[-1].day - timedelta(days=7)
+            return high - timedelta(days=6), high
         except OverflowError:
             raise ValueError(t("error.date_range")) from None
     if period == "this_year":
@@ -367,11 +563,30 @@ def _inside(entries: list[_Entry], period: str, low: date | None, high: date | N
     return [e for e in entries if low <= e.day <= high]
 
 
-def _average(metric: str, chosen: list[_Entry], coverage: str, left_worn: int) -> list[dict]:
+def _short_period(period: str, today: date) -> bool:
+    """Whether a weekday or after-sport answer must use everything instead."""
+    if period in ("last_day", "yesterday", "last_7_days", "previous_7_days"):
+        return True
+    if period == "this_year":
+        return today.timetuple().tm_yday < 28
+    if _MONTH.fullmatch(period):
+        first, last = _month_bounds(period)
+        high = max(first, min(last, today))
+        return (high - first).days < 27
+    return False
+
+
+def _average(metric: str, chosen: list[_Entry], coverage: str, left_worn: int, single: bool = False) -> list[dict]:
+    value = _mean(metric, chosen)
+    if single:
+        text = t(
+            "answers.single", metric=t(_METRIC_KEYS[metric]), value=_format_value(metric, value), coverage=coverage
+        )
+        return [_item("info", text)] + _worn_note(metric, left_worn)
     text = t(
         "answers.average",
         metric=t(_METRIC_KEYS[metric]),
-        value=_format_value(metric, _mean(metric, chosen)),
+        value=_format_value(metric, value),
         coverage=coverage,
     )
     items = [_item("info", text)]
@@ -380,14 +595,24 @@ def _average(metric: str, chosen: list[_Entry], coverage: str, left_worn: int) -
     return items + _worn_note(metric, left_worn)
 
 
-def _total(metric: str, chosen: list[_Entry], coverage: str, left_worn: int) -> list[dict]:
+def _total(metric: str, chosen: list[_Entry], coverage: str, left_worn: int, single: bool = False) -> list[dict]:
+    value = sum(e.value for e in chosen)
+    if single:
+        text = t(
+            "answers.single", metric=t(_METRIC_KEYS[metric]), value=_format_value(metric, value), coverage=coverage
+        )
+        return [_item("info", text)] + _worn_note(metric, left_worn)
     text = t(
         "answers.total",
         metric=t(_METRIC_KEYS[metric]),
-        value=_format_value(metric, sum(e.value for e in chosen)),
+        value=_format_value(metric, value),
         coverage=coverage,
     )
-    return [_item("info", text)] + _worn_note(metric, left_worn)
+    items = [_item("info", text)]
+    if metric not in _SESSION_METRICS and len(chosen) > 1:
+        # "121 h of sleep" says little without what it makes for one night.
+        items.append(_item("info", t("answers.total.each", value=_format_value(metric, _mean(metric, chosen)))))
+    return items + _worn_note(metric, left_worn)
 
 
 def _extreme(metric: str, measure: str, chosen: list[_Entry], coverage: str, left_worn: int) -> list[dict]:
@@ -416,13 +641,40 @@ def _signed(value: float, unit: str = "") -> str:
     return f"{'+' if value > 0 else ''}{round(value)}{unit}"
 
 
-def _difference(metric: str, now: float, before: float) -> str:
+def _magnitude(value: float, unit: str = "") -> str:
+    if unit == " min" and abs(value) >= 60:
+        return trends._hours(abs(value))
+    return f"{round(abs(value))}{unit}"
+
+
+def _worded_difference(gap: float, value: str) -> str:
+    return t("answers.compare.less" if gap < 0 else "answers.compare.more", value=value)
+
+
+def _difference(metric: str, now: float, before: float, words: bool = False) -> str:
     """The text of the difference slot: a signed change, or about the same.
 
     The means are rounded as they are displayed, and the difference is computed
     from those rounded values, so that the numbers a reader sees agree. A change
-    is never called good or bad.
+    is never called good or bad. `words` says less/more instead of a sign.
     """
+    if metric in ("breathing", "weight"):
+        now, before = round(now, 1), round(before, 1)
+        gap = round(now - before, 1)
+        if abs(gap) < _SAME[metric]:
+            return t("answers.compare.same")
+        unit = t("answers.unit.breathing" if metric == "breathing" else "answers.unit.kg")
+        if words:
+            return _worded_difference(gap, _decimal(abs(gap), 1) + " " + unit)
+        return ("+" if gap > 0 else "") + _decimal(gap, 1) + " " + unit
+    if metric == "distance":
+        now, before = round(now / 1000, 2), round(before / 1000, 2)
+        gap = round(now - before, 2)
+        if abs(gap) < _SAME[metric]:
+            return t("answers.compare.same")
+        if words:
+            return _worded_difference(gap, _decimal(abs(gap), 2) + " km")
+        return ("+" if gap > 0 else "") + _decimal(gap, 2) + " km"
     now, before = round(now), round(before)
     if metric in _CLOCK_METRICS:
         gap = now - before
@@ -432,16 +684,32 @@ def _difference(metric: str, now: float, before: float) -> str:
         return t("answers.compare.clock_diff", n=abs(gap), direction=direction)
     if metric == "night_hrv":
         if before == 0:
-            return _signed(now - before, " ms")
+            gap = now - before
+            if words and gap:
+                return _worded_difference(gap, _magnitude(gap, " ms"))
+            return _signed(gap, " ms")
         percent = 100 * (now - before) / before
         if abs(percent) < _SAME_PERCENT:
             return t("answers.compare.same")
+        if words:
+            return _worded_difference(percent, f"{round(abs(percent))} %")
         return f"{'+' if percent > 0 else ''}{round(percent)} %"
     gap = now - before
     if abs(gap) < _SAME[metric]:
         return t("answers.compare.same")
+    if words:
+        if metric == "steps":
+            value = i18n.number(abs(gap))
+        else:
+            unit = " bpm" if metric in ("night_hr", "session_hr") else " min"
+            if metric == "calories":
+                unit = " " + t("answers.unit.kcal")
+            value = _magnitude(gap, unit)
+        return _worded_difference(gap, value)
     if metric == "steps":
         return ("+" if gap > 0 else "") + i18n.number(gap)
+    if metric == "calories":
+        return ("+" if gap > 0 else "") + i18n.number(gap) + " " + t("answers.unit.kcal")
     unit = " bpm" if metric in ("night_hr", "session_hr") else " min"
     return _signed(gap, unit)
 
@@ -500,8 +768,9 @@ def _compare(
         )
         items.append(_item("info", text))
         return items
-    if len(now) < _MIN_COMPARE or len(before) < _MIN_COMPARE:
-        items.append(_item("info", t("answers.compare.few", count=len(now), before=len(before), wanted=_MIN_COMPARE)))
+    wanted = 1 if metric == "weight" else _MIN_COMPARE
+    if len(now) < wanted or len(before) < wanted:
+        items.append(_item("info", t("answers.compare.few", count=len(now), before=len(before), wanted=wanted)))
         return items
     text = t(
         "answers.compare",
@@ -533,9 +802,115 @@ def _list(metric: str, chosen: list[_Entry], left_worn: int) -> list[dict]:
             items.append(_item("info", text))
     left = len(ordered) - _LIST_MAX
     if left > 0:
-        key = "answers.list.left_out.sessions" if metric in _SESSION_METRICS else "answers.list.left_out.days"
+        if metric == "weight":
+            key = "answers.list.left_out.weight"
+        else:
+            key = "answers.list.left_out.sessions" if metric in _SESSION_METRICS else "answers.list.left_out.days"
         items.append(_item("info", t(key, n=left)))
     return items + _worn_note(metric, left_worn)
+
+
+def _by_weekday(metric: str, chosen: list[_Entry], left_worn: int) -> list[dict]:
+    """One average per weekday, Monday first; a night counts on the day it ends."""
+    groups = {}
+    for entry in chosen:
+        groups.setdefault(entry.day.weekday(), []).append(entry)
+    if metric == "sessions":
+        order = [i for i in range(7) if groups.get(i)]
+        if len(order) < 2:
+            return [_item("info", t("answers.weekday.few"))]
+        items = []
+        for i in order:
+            count = len(groups[i])
+            items.append(
+                _item(
+                    "info",
+                    t(
+                        "answers.weekday.sessions",
+                        weekday=t(_WEEKDAY_KEYS[i]),
+                        count=i18n.number(count),
+                        unit=t(_UNIT_KEYS[metric], n=count),
+                    ),
+                )
+            )
+        return items
+
+    shown = {i: entries for i, entries in groups.items() if len(entries) >= _MIN_WEEKDAY}
+    order = [i for i in range(7) if i in shown]
+    items = []
+    if metric in _NIGHT_METRICS:
+        items.append(_item("info", t("answers.weekday.night")))
+    if len(order) < 2:
+        return items + [_item("info", t("answers.weekday.few"))] + _worn_note(metric, left_worn)
+    if len(order) >= 5:
+        highest = max(order, key=lambda i: _mean(metric, shown[i]))
+        lowest = min(order, key=lambda i: _mean(metric, shown[i]))
+        items.append(
+            _item(
+                "info",
+                t(
+                    "answers.weekday.extremes",
+                    highest=t(_WEEKDAY_KEYS[highest]),
+                    lowest=t(_WEEKDAY_KEYS[lowest]),
+                ),
+            )
+        )
+    weekend = [e for i in (5, 6) if i in shown for e in shown[i]]
+    weekdays = [e for i in range(5) if i in shown for e in shown[i]]
+    if weekend and weekdays:
+        items.append(
+            _item(
+                "info",
+                t(
+                    "answers.weekday.weekend",
+                    weekend=_format_value(metric, _mean(metric, weekend)),
+                    weekdays=_format_value(metric, _mean(metric, weekdays)),
+                    difference=_difference(metric, _mean(metric, weekend), _mean(metric, weekdays)),
+                ),
+            )
+        )
+    for i in order:
+        entries = shown[i]
+        count = len(entries)
+        items.append(
+            _item(
+                "info",
+                t(
+                    "answers.weekday.item",
+                    weekday=t(_WEEKDAY_KEYS[i]),
+                    value=_format_value(metric, _mean(metric, entries)),
+                    count=i18n.number(count),
+                    unit=t(_UNIT_KEYS[metric], n=count),
+                ),
+            )
+        )
+    return items + _worn_note(metric, left_worn)
+
+
+def _after_sport(metric: str, chosen: list[_Entry], sessions: list) -> list[dict]:
+    """Nights ending after a session day, against the other nights."""
+    sport_days = {s.start.date().toordinal() for s in sessions}
+    after = [e for e in chosen if e.day.toordinal() - 1 in sport_days]
+    other = [e for e in chosen if e.day.toordinal() - 1 not in sport_days]
+    if len(after) < _MIN_AFTER_SPORT or len(other) < _MIN_AFTER_SPORT:
+        return [
+            _item(
+                "info",
+                t("answers.after_sport.few", count=len(after), before=len(other), wanted=_MIN_AFTER_SPORT),
+            )
+        ]
+    after_coverage = f"{i18n.number(len(after))} {t(_UNIT_KEYS[metric], n=len(after))}"
+    other_coverage = f"{i18n.number(len(other))} {t(_UNIT_KEYS[metric], n=len(other))}"
+    text = t(
+        "answers.after_sport.compare",
+        metric=t(_METRIC_KEYS[metric]),
+        value=_format_value(metric, _mean(metric, after)),
+        after=after_coverage,
+        before=_format_value(metric, _mean(metric, other)),
+        other=other_coverage,
+        difference=_difference(metric, _mean(metric, after), _mean(metric, other)),
+    )
+    return [_item("info", text), _item("info", t("answers.after_sport.caution"))]
 
 
 def _no_data(metric: str, entries: list[_Entry]) -> list[dict]:
@@ -544,6 +919,8 @@ def _no_data(metric: str, entries: list[_Entry]) -> list[dict]:
     months = sorted({e.day.isoformat()[:7] for e in entries}, reverse=True)
     if months:
         items.append(_item("info", t("answers.no_data.months", months=", ".join(period_label(m) for m in months))))
+    if metric == "weight" and not entries:
+        items.append(_item("info", t("answers.weight.scale")))
     return items
 
 
@@ -579,11 +956,37 @@ def _judge_missing(metric: str, days: list) -> str:
     return t("answers.judge.missing.recent")
 
 
+def _judge_day(metric: str, entries: list[_Entry], chosen: list[_Entry]) -> dict | None:
+    """One day against the 28 calendar days before it, when seven are known."""
+    if not chosen:
+        return None
+    current = chosen[0]
+    before = [e for e in entries if 0 < (current.day - e.day).days <= 28]
+    if len(before) < trends.MIN_USUAL:
+        return None
+    count = len(before)
+    coverage = t("answers.judge.day_coverage", count=i18n.number(count), unit=t(_UNIT_KEYS[metric], n=count))
+    text = t(
+        "answers.judge.day",
+        metric=t(_METRIC_KEYS[metric]),
+        value=_format_value(metric, current.value),
+        date=i18n.day_text(current.day),
+        before=_format_value(metric, _mean(metric, before)),
+        coverage=coverage,
+        difference=_difference(metric, current.value, _mean(metric, before), words=True),
+    )
+    return _item("info", text)
+
+
 def _judge(
     root: Path, metric: str, days: list, entries: list[_Entry], period: str, chosen: list[_Entry], coverage: str
 ) -> list[dict]:
     """The judgement, always on the most recent data, then the average of the asked period."""
     items = []
+    one_day = period in ("last_day", "yesterday")
+    comparison = _judge_day(metric, entries, chosen) if one_day and metric in _DAY_JUDGE_METRICS else None
+    if comparison:
+        items.append(comparison)
     recent = period == "last_7_days"
     if not recent:
         items.append(_item("info", t("answers.judge.recent_only")))
@@ -599,43 +1002,148 @@ def _judge(
     if metric in ("night_hr", "night_hrv"):
         items.append(_item("info", t("answers.judge.own_past", metric=t(_METRIC_KEYS[metric]))))
     # Without a judgement, what is known is still worth saying, unless it is too rough to be judged.
-    if not recent or (missing and chosen and metric != "interruptions"):
+    # A day compared above has already said its value.
+    if not comparison and (not recent or (missing and chosen and metric != "interruptions")):
         if not chosen:
             items += _no_data(metric, entries)
         elif "average" in supported(metric):
-            items += _average(metric, chosen, coverage, 0)
+            items += _average(metric, chosen, coverage, 0, single=one_day and len(chosen) == 1)
         else:  # a number of sessions has a total, not an average
             items += _total(metric, chosen, coverage, 0)
     return items
 
 
-def calculate(root: Path, metric: str, measure: str, period: str, today: date | None = None) -> dict:
+def _understood(metric: str, measure: str, period: str, sport: str | None) -> str:
+    key = "answers.understood.sport" if sport else "answers.understood"
+    return t(
+        key,
+        metric=t(_METRIC_KEYS[metric]),
+        measure=t(_MEASURE_KEYS[measure]),
+        period=period_label(period),
+        sport=sport,
+    )
+
+
+def _last_value(metric: str, entry: _Entry) -> dict:
+    value, when = _format_value(metric, entry.value), i18n.day_text(entry.day)
+    return _item("info", t("answers.overview.last", metric=t(_METRIC_KEYS[metric]), value=value, date=when))
+
+
+def _overview(root: Path, days: list, sessions: list, weights: list[_Entry], today: date) -> dict:
+    """Advice, then recent averages, sessions and the last weight."""
+    stamps = [date.fromisoformat(d.date) for d in days]
+    stamps += [s.start.date() for s in sessions]
+    stamps += [e.day for e in weights]
+
+    def result(items: list[dict], first: date | None, last: date | None, count: int) -> dict:
+        return {
+            "metric": "overview",
+            "measure": "judge",
+            "period": "last_7_days",
+            "understood": _understood("overview", "judge", "last_7_days", None),
+            "first": first.isoformat() if first else None,
+            "last": last.isoformat() if last else None,
+            "count": count,
+            "items": items,
+            "sport": None,
+        }
+
+    if not stamps:
+        return result([_item("info", t("answers.no_data", metric=t(_METRIC_KEYS["overview"])))], None, None, 0)
+    try:
+        low = max(stamps) - timedelta(days=6)
+    except OverflowError:
+        raise ValueError(t("error.date_range")) from None
+    high = max(stamps)
+    items = [_item(a.level, a.text, a.source) for a in trends.advice(root, days)]
+    averages = trends.averages(days)
+    for metric in _OVERVIEW_METRICS:
+        found = averages.get(metric)
+        if not found or found["recent"] is None or found["usual"] is None:
+            # Too little for an average: the last value is still worth saying when it is recent.
+            known = _entries(metric, days, [])
+            if known and (high - known[-1].day).days < trends.RECENT:
+                items.append(_last_value(metric, known[-1]))
+            continue
+        text = t(
+            "answers.overview.average",
+            metric=t(_METRIC_KEYS[metric]),
+            value=_format_value(metric, found["recent"]),
+            before=_format_value(metric, found["usual"]),
+            difference=_difference(metric, found["recent"], found["usual"]),
+        )
+        items.append(_item("info", text))
+    recent_sessions = [s for s in sessions if low <= s.start.date() <= high]
+    if recent_sessions:
+        count = len(recent_sessions)
+        items.append(
+            _item(
+                "info",
+                t(
+                    "answers.overview.sessions",
+                    n=count,
+                    count=i18n.number(count),
+                    time=trends._hours(sum(s.duration for s in recent_sessions) / 60),
+                ),
+            )
+        )
+    if weights:
+        items.append(_last_value("weight", weights[-1]))
+    if not items:
+        items = [_item("info", t("answers.no_data", metric=t(_METRIC_KEYS["overview"])))]
+    # A weigh-in of this morning must not hide that the watch was last copied weeks ago.
+    worn = max((date.fromisoformat(d.date) for d in days), default=None)
+    if worn and (today - worn).days > trends.STALE:
+        items.insert(0, _item("info", t("answers.stale", n=(today - worn).days)))
+    count = len({day for day in stamps if low <= day <= high})
+    return result(items, low, high, count)
+
+
+def calculate(
+    root: Path, metric: str, measure: str, period: str, today: date | None = None, sport: str | None = None
+) -> dict:
     """The answer to one (metric, measure, period) choice, computed from the copied files.
 
-    An unknown metric, measure or period raises ValueError. A measure the metric
-    does not support is replaced by the first supported one, and a comparison
-    asked for a period without a previous one uses the last 28 days; the answer
-    names what was really used. first and last are the dates the answer covers
-    (the period, or the data itself for everything), None when there is no data;
-    count is the number of nights, days or sessions used. items is never empty,
-    and no sentence holds a session name, a place, a serial number or a device name.
+    An unknown metric, measure, period or requested sport raises ValueError. A
+    measure the metric does not support is replaced by the first supported one,
+    and a comparison asked for a period without a previous one uses the last 28
+    days; the answer names what was really used. A sport filters the session
+    metrics, where judge then yields to the next measure, and chooses the days
+    of after_sport. first and last are the
+    dates the answer covers, None when there is no data; count is the number of
+    values used, except for overview, which counts days with any data. items is
+    never empty, and no sentence holds a session name, place, serial or device name.
     """
     today = today or date.today()
     if metric not in METRICS or measure not in MEASURES:
         raise ValueError(t("error.request"))
     if period not in PERIODS:
         _month_bounds(period)  # raises ValueError when the id is not a real month
-    if measure not in supported(metric):
-        measure = supported(metric)[0]
 
     days = data.days(root)
     sessions = data.sessions(root, i18n.language())
-    entries = _entries(metric, days, sessions)
-    raw = _entries(metric, days, sessions, raw=True) if metric in ("steps", "active") else entries
+    if measure not in supported(metric):
+        measure = supported(metric)[0]
+    used_sport = sport if metric in _SESSION_METRICS or measure == "after_sport" else None
+    if used_sport is not None:
+        if used_sport not in sports(sessions):
+            raise ValueError(t("error.request"))
+        sessions = [s for s in sessions if s.sport == used_sport]
+    if used_sport and measure == "judge":
+        measure = next(m for m in supported(metric) if m != "judge")
+
+    weights = _weight_entries(root) if metric in ("weight", "overview") else []
+    if metric == "overview":
+        return _overview(root, days, sessions, weights, today)
+    entries = weights if metric == "weight" else _entries(metric, days, sessions)
+    raw = _entries(metric, days, sessions, raw=True) if metric in _WORN_METRICS else entries
 
     substituted = measure == "compare_with_before" and period in _NO_PREVIOUS
     if substituted:
         period = "last_28_days"
+    short = measure in ("by_weekday", "after_sport") and _short_period(period, today)
+    if short:
+        period = "everything"
 
     # A steps record counts even on a day little worn, as trends.day_bests does.
     if metric == "steps" and measure == "highest":
@@ -654,39 +1162,41 @@ def calculate(root: Path, metric: str, measure: str, period: str, today: date | 
         first = last = None
         coverage = ""
 
+    single = low is not None and low == high and len(chosen) == 1 and metric != "sessions"
     if measure == "judge":
         items = _judge(root, metric, days, entries, period, chosen, coverage)
     elif not chosen:
         items = _no_data(metric, entries)
     elif measure == "average":
-        items = _average(metric, chosen, coverage, left_worn)
+        items = _average(metric, chosen, coverage, left_worn, single)
     elif measure == "total":
-        items = _total(metric, chosen, coverage, left_worn)
+        items = _total(metric, chosen, coverage, left_worn, single)
     elif measure in ("highest", "lowest"):
         items = _extreme(metric, measure, chosen, coverage, left_worn)
     elif measure == "compare_with_before":
         items = _compare(metric, entries, raw, period, low, high, substituted)
+    elif measure == "by_weekday":
+        items = _by_weekday(metric, chosen, left_worn)
+    elif measure == "after_sport":
+        items = _after_sport(metric, chosen, sessions)
     else:  # list
         items = _list(metric, chosen, left_worn)
+    if short:
+        items.insert(0, _item("info", t("answers.short_period")))
 
     # A last value more than 7 days old is worth saying, except on a calendar
     # month, whose own dates say it.
     if period in PERIODS and entries and (today - entries[-1].day).days > trends.STALE:
         items.insert(0, _item("info", t("answers.stale", n=(today - entries[-1].day).days)))
 
-    understood = t(
-        "answers.understood",
-        metric=t(_METRIC_KEYS[metric]),
-        measure=t(_MEASURE_KEYS[measure]),
-        period=period_label(period),
-    )
     return {
         "metric": metric,
         "measure": measure,
         "period": period,
-        "understood": understood,
+        "understood": _understood(metric, measure, period, used_sport),
         "first": first.isoformat() if first else None,
         "last": last.isoformat() if last else None,
         "count": len(chosen),
         "items": items,
+        "sport": used_sport,
     }

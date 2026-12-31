@@ -319,6 +319,8 @@ summary { cursor: pointer; color: var(--muted); }
 @keyframes hop { 40% { transform: translateY(-6px); } 0%, 80%, 100% { opacity: .4; } }
 .ask-facts { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .ask-received { margin-top: 12px; }
+.ask-turn + .ask-turn { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--grid); }
+.ask-next { padding: 12px 0 0; }
 
 .home-lists { columns: 2; column-gap: 18px; }
 /* inline-block: a margin must not pass from the foot of a column to the top of the next one. */

@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from nanuk_sync import answers, data, i18n, trends
+from nanuk_sync import answers, data, i18n, trends, weight
 
 TODAY = date(2026, 3, 10)
 
@@ -22,7 +22,7 @@ def day(iso, **values):
     return data.Day(iso, **values)
 
 
-def night(iso, minutes=440, start="23:00", end="06:20", awake=20, deep=60, hr=None, hrv=None):
+def night(iso, minutes=440, start="23:00", end="06:20", awake=20, deep=60, hr=None, hrv=None, rem=None, breathing=None):
     """A day whose night, ended on this day, lasted the given minutes."""
     return day(
         iso,
@@ -31,8 +31,10 @@ def night(iso, minutes=440, start="23:00", end="06:20", awake=20, deep=60, hr=No
         sleep_start=start,
         sleep_end=end,
         deep_minutes=deep,
+        rem_minutes=rem,
         night_hr=hr,
         night_hrv=hrv,
+        night_breathing=breathing,
     )
 
 
@@ -52,6 +54,37 @@ def session(on, minutes=60, distance=10000.0, hr=140, sport="Running", name="Sec
     )
 
 
+def weigh_in(iso, kg, at="12:00:00"):
+    """One invented weigh-in, with the shape returned by weight.read()."""
+    stamp = f"{iso.replace('-', '')}T{at.replace(':', '')}"
+    return {"id": stamp, "time": f"{iso}T{at}", "kg": kg}
+
+
+def weekday_nights():
+    """Four of each weekday, with a different invented average for each."""
+    values = (480, 420, 440, 460, 500, 520, 540)  # Monday to Sunday
+    start = date(2026, 2, 11)
+    return [night((on := start + timedelta(days=n)).isoformat(), minutes=values[on.weekday()]) for n in range(28)]
+
+
+def overview_days():
+    """Seven recent nights of 7 h 12, after 28 nights of 7 h 25."""
+    start = date(2026, 2, 4)
+    return [
+        night((on := start + timedelta(days=n)).isoformat(), minutes=432 if on >= date(2026, 3, 4) else 445)
+        for n in range(35)
+    ]
+
+
+def sport_nights():
+    """Five Sunday sessions, their Monday nights, and five other Tuesday nights."""
+    sundays = [date(2026, 2, 1) + timedelta(days=7 * n) for n in range(5)]
+    days = [night((on + timedelta(days=1)).isoformat(), minutes=480) for on in sundays]
+    days += [night((on + timedelta(days=2)).isoformat(), minutes=400) for on in sundays]
+    sessions = [session(on, seq=n) for n, on in enumerate(sundays)]
+    return sorted(days, key=lambda d: d.date), sessions
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -61,12 +94,13 @@ class Base(unittest.TestCase):
         # The expected sentences below hold ISO dates; DateTest checks the readable ones.
         self.enterContext(mock.patch.object(i18n, "day_text", date.isoformat))
 
-    def calculate(self, metric, measure, period, days=(), sessions=(), today=TODAY):
+    def calculate(self, metric, measure, period, days=(), sessions=(), today=TODAY, sport=None, weigh_ins=()):
         with (
             mock.patch.object(data, "days", return_value=list(days)),
             mock.patch.object(data, "sessions", return_value=list(sessions)),
+            mock.patch.object(weight, "read", return_value=list(weigh_ins)),
         ):
-            return answers.calculate(self.dir, metric, measure, period, today)
+            return answers.calculate(self.dir, metric, measure, period, today, sport)
 
     def texts(self, found):
         return [item["text"] for item in found["items"]]
@@ -89,19 +123,61 @@ class InterfaceTest(Base):
                 "session_time",
                 "session_distance",
                 "session_hr",
+                "deep",
+                "rem",
+                "breathing",
+                "distance",
+                "calories",
+                "weight",
+                "overview",
             ),
         )
         self.assertEqual(
-            answers.MEASURES, ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list")
+            answers.MEASURES,
+            (
+                "judge",
+                "average",
+                "total",
+                "highest",
+                "lowest",
+                "compare_with_before",
+                "list",
+                "by_weekday",
+                "after_sport",
+            ),
         )
-        self.assertEqual(answers.PERIODS, ("last_day", "last_7_days", "last_28_days", "this_year", "everything"))
+        self.assertEqual(
+            answers.PERIODS,
+            (
+                "last_day",
+                "yesterday",
+                "last_7_days",
+                "previous_7_days",
+                "last_28_days",
+                "last_90_days",
+                "this_year",
+                "everything",
+            ),
+        )
 
     def test_supported(self):
         self.assertEqual(
             answers.supported("sleep"),
-            ("judge", "average", "total", "highest", "lowest", "compare_with_before", "list"),
+            (
+                "judge",
+                "average",
+                "total",
+                "highest",
+                "lowest",
+                "compare_with_before",
+                "list",
+                "by_weekday",
+                "after_sport",
+            ),
         )
-        self.assertEqual(answers.supported("sessions"), ("judge", "total", "compare_with_before", "list"))
+        self.assertEqual(answers.supported("sessions"), ("judge", "total", "compare_with_before", "list", "by_weekday"))
+        self.assertEqual(answers.supported("overview"), ("judge",))
+        self.assertNotIn("judge", answers.supported("weight"))
         for metric in ("wake", "session_distance", "session_hr"):
             with self.subTest(metric=metric):
                 self.assertNotIn("judge", answers.supported(metric))
@@ -117,7 +193,19 @@ class InterfaceTest(Base):
         found = answers.periods(days, sessions, TODAY)
         self.assertEqual(
             found,
-            ["last_day", "last_7_days", "last_28_days", "this_year", "everything", "2026-03", "2026-02", "2026-01"],
+            [
+                "last_day",
+                "yesterday",
+                "last_7_days",
+                "previous_7_days",
+                "last_28_days",
+                "last_90_days",
+                "this_year",
+                "everything",
+                "2026-03",
+                "2026-02",
+                "2026-01",
+            ],
         )
         # A month after today's is not offered, even if a wrong clock wrote data there.
         found = answers.periods(days + [day("2026-04-01")], sessions, TODAY)
@@ -140,6 +228,9 @@ class InterfaceTest(Base):
 
     def test_period_label(self):
         self.assertEqual(answers.period_label("last_day"), "Last day with data")
+        self.assertEqual(answers.period_label("yesterday"), "Yesterday")
+        self.assertEqual(answers.period_label("previous_7_days"), "Previous 7 days")
+        self.assertEqual(answers.period_label("last_90_days"), "Last 90 days")
         self.assertEqual(answers.period_label("2026-05"), "May 2026")
         self.assertEqual(answers.period_label("2026-12"), "December 2026")
         i18n.use("fr")
@@ -185,10 +276,10 @@ class AverageTest(Base):
         found = self.calculate("sleep", "average", "last_day", days)
         self.assertEqual((found["first"], found["last"], found["count"]), ("2026-03-10", "2026-03-10", 1))
         texts = self.texts(found)
-        self.assertEqual(texts[0], "Sleep: 7 h 20 on average, on 2026-03-10, 1 night.")
+        self.assertEqual(texts, ["Sleep: 7 h 20, on 2026-03-10, 1 night."])
         self.assertNotIn("last night", texts[0])
         self.assertNotIn("yesterday", texts[0])
-        self.assertIn("Fewer than 3 values", texts[1])  # one value is a weak average
+        self.assertNotIn("on average", texts[0])
 
     def test_bedtime_average_across_midnight(self):
         days = [
@@ -250,6 +341,7 @@ class TotalTest(Base):
             self.texts(found),
             [
                 "Steps: 24,000 steps in total, from 2026-03-03 to 2026-03-09, 3 days.",
+                "That makes 8,000 steps on average.",
                 "1 day was left out: the watch was worn too little.",
             ],
         )
@@ -267,6 +359,12 @@ class TotalTest(Base):
             self.texts(found)[0],
             "Sessions: 3 in total, from 2026-03-04 to 2026-03-10, 3 sessions.",
         )
+
+    def test_one_day_is_not_an_average_except_for_the_sessions_count(self):
+        found = self.calculate("sleep", "total", "last_day", [night("2026-03-10")])
+        self.assertEqual(self.texts(found), ["Sleep: 7 h 20, on 2026-03-10, 1 night."])
+        found = self.calculate("sessions", "total", "last_day", [], [session(date(2026, 3, 10))])
+        self.assertEqual(self.texts(found), ["Sessions: 1 in total, on 2026-03-10, 1 session."])
 
 
 class CorrectedTest(Base):
@@ -579,7 +677,10 @@ class MatrixTest(Base):
                     light_minutes=200 if deep is not None else None,
                     night_hr=50,
                     night_hrv=60,
+                    night_breathing=14.4,
                     steps=8000,
+                    distance=5000.0,
+                    calories=2200,
                     worn_minutes=700,
                     moderate_minutes=20,
                     vigorous_minutes=10,
@@ -672,6 +773,536 @@ class CalendarTest(Base):
         # 2026 is not a leap year: February stops on the 28th (see CompareTest too).
         found = self.calculate("sleep", "list", "2026-02", [night("2026-02-28")], today=date(2026, 3, 5))
         self.assertEqual(self.texts(found)[0], "2026-02-28: 7 h 20")
+
+
+class NewMetricTest(Base):
+    def comparison(self, metric, now, before):
+        field = {
+            "deep": "deep_minutes",
+            "rem": "rem_minutes",
+            "breathing": "night_breathing",
+            "distance": "distance",
+            "calories": "calories",
+        }[metric]
+        days = []
+        for n, value in ((1, before), (2, before), (3, before), (8, now), (9, now), (10, now)):
+            days.append(day(f"2026-03-{n:02d}", worn_minutes=700, **{field: value}))
+        return self.calculate(metric, "compare_with_before", "last_7_days", days)
+
+    def test_deep_rem_and_breathing_are_formatted_like_their_units(self):
+        days = [night("2026-03-10", deep=85, rem=85, breathing=14.44)]
+        cases = (
+            ("deep", "Deep sleep: 1 h 25, on 2026-03-10, 1 night."),
+            ("rem", "REM sleep: 1 h 25, on 2026-03-10, 1 night."),
+            ("breathing", "Breathing at night: 14.4 breaths/min, on 2026-03-10, 1 night."),
+        )
+        for metric, expected in cases:
+            with self.subTest(metric=metric):
+                found = self.calculate(metric, "average", "last_day", days)
+                self.assertEqual(self.texts(found), [expected])
+
+    def test_new_difference_thresholds(self):
+        cases = (
+            ("deep", 85, 74, "+11 min"),
+            ("rem", 85, 74, "+11 min"),
+            ("breathing", 14.44, 13.54, "+0.9 breaths/min"),
+            ("distance", 5000, 4600, "+0.40 km"),
+            ("calories", 2000, 1900, "+100 kcal"),
+        )
+        for metric, now, before, difference in cases:
+            with self.subTest(metric=metric):
+                text = self.texts(self.comparison(metric, now, before))[0]
+                self.assertTrue(text.endswith(f"difference: {difference}."), text)
+        same = (
+            ("deep", 85, 76),
+            ("rem", 85, 76),
+            ("breathing", 14.44, 14.04),
+            ("distance", 5000, 4800),
+            ("calories", 2000, 1960),
+        )
+        for metric, now, before in same:
+            with self.subTest(metric=metric, same=True):
+                text = self.texts(self.comparison(metric, now, before))[0]
+                self.assertTrue(text.endswith("difference: about the same."), text)
+
+    def test_breathing_difference_is_not_rounded_to_integers(self):
+        found = self.comparison("breathing", 14.44, 13.54)
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Breathing at night: 14.4 breaths/min (from 2026-03-04 to 2026-03-10, 3 nights) "
+                    "against 13.5 breaths/min (from 2026-02-25 to 2026-03-03, 3 nights); "
+                    "difference: +0.9 breaths/min."
+                )
+            ],
+        )
+
+    def test_distance_and_calories_use_worn_days_and_say_what_was_left_out(self):
+        days = [
+            day("2026-03-08", distance=5000, calories=2000, worn_minutes=700),
+            day("2026-03-09", distance=7000, calories=2200, worn_minutes=700),
+            day("2026-03-10", distance=9000, calories=2400, worn_minutes=30),
+        ]
+        found = self.calculate("distance", "average", "last_7_days", days)
+        self.assertEqual(
+            self.texts(found),
+            [
+                "Distance: 6.00 km on average, from 2026-03-03 to 2026-03-09, 2 days.",
+                "Fewer than 3 values: this average is weak.",
+                "1 day was left out: the watch was worn too little.",
+            ],
+        )
+        found = self.calculate("calories", "total", "last_7_days", days)
+        self.assertEqual(
+            self.texts(found),
+            [
+                "Calories: 4,200 kcal in total, from 2026-03-03 to 2026-03-09, 2 days.",
+                "That makes 2,100 kcal on average.",
+                "1 day was left out: the watch was worn too little.",
+            ],
+        )
+
+
+class WeightTest(Base):
+    def test_only_the_last_weigh_in_of_each_day_counts(self):
+        found_weights = [
+            weigh_in("2026-03-08", 70.0, "08:00:00"),
+            weigh_in("2026-03-09", 69.4, "08:00:00"),
+            weigh_in("2026-03-09", 69.5, "18:00:00"),
+            weigh_in("2026-03-10", 69.5, "09:00:00"),
+        ]
+        found = self.calculate("weight", "average", "last_7_days", weigh_ins=found_weights)
+        self.assertEqual(found["count"], 3)
+        self.assertEqual(
+            self.texts(found),
+            ["Weight: 69.7 kg on average, from 2026-03-04 to 2026-03-10, 3 weigh-ins."],
+        )
+        found = self.calculate("weight", "list", "everything", weigh_ins=found_weights)
+        self.assertEqual(
+            self.texts(found),
+            ["2026-03-10: 69.5 kg", "2026-03-09: 69.5 kg", "2026-03-08: 70.0 kg"],
+        )
+
+    def test_weight_comparison_needs_only_one_value_on_each_side(self):
+        found = self.calculate(
+            "weight",
+            "compare_with_before",
+            "last_7_days",
+            weigh_ins=[weigh_in("2026-03-03", 69.4), weigh_in("2026-03-10", 70.0)],
+        )
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Weight: 70.0 kg (from 2026-03-04 to 2026-03-10, 1 weigh-in) against 69.4 kg "
+                    "(from 2026-02-25 to 2026-03-03, 1 weigh-in); difference: +0.6 kg."
+                )
+            ],
+        )
+        found = self.calculate(
+            "weight",
+            "compare_with_before",
+            "last_7_days",
+            weigh_ins=[weigh_in("2026-03-03", 69.6), weigh_in("2026-03-10", 70.0)],
+        )
+        self.assertTrue(self.texts(found)[0].endswith("difference: about the same."))
+
+    def test_weight_without_data_adds_the_scale_hint(self):
+        found = self.calculate("weight", "average", "last_7_days")
+        self.assertEqual(
+            self.texts(found),
+            [
+                "Weight: no data in this period.",
+                "A Polar Balance scale can be used from the weight widget of the home page.",
+            ],
+        )
+
+    def test_french_weight_has_a_decimal_comma(self):
+        i18n.use("fr")
+        found = self.calculate("weight", "average", "last_day", weigh_ins=[weigh_in("2026-03-10", 69.5)])
+        self.assertEqual(self.texts(found), ["Poids : 69,5 kg, le 2026-03-10, 1 pesée."])
+
+
+class NewPeriodTest(Base):
+    def test_yesterday_is_the_calendar_day_before_today(self):
+        days = [night("2026-03-09", minutes=400), night("2026-03-10", minutes=440)]
+        found = self.calculate("sleep", "average", "yesterday", days)
+        self.assertEqual((found["first"], found["last"], found["count"]), ("2026-03-09", "2026-03-09", 1))
+        self.assertEqual(self.texts(found), ["Sleep: 6 h 40, on 2026-03-09, 1 night."])
+        found = self.calculate("sleep", "average", "yesterday", days[1:])
+        self.assertEqual(
+            self.texts(found),
+            ["Sleep: no data in this period.", "Months with data: March 2026."],
+        )
+
+    def test_previous_7_days_compares_with_the_7_days_before_it(self):
+        days = []
+        for n in range(20, -1, -1):
+            minutes = 440 if n < 7 else 400 if n < 14 else 420
+            days.append(night((TODAY - timedelta(days=n)).isoformat(), minutes=minutes))
+        found = self.calculate("sleep", "compare_with_before", "previous_7_days", days)
+        self.assertEqual(found["period"], "previous_7_days")
+        self.assertEqual(found["count"], 7)
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Sleep: 6 h 40 (from 2026-02-25 to 2026-03-03, 7 nights) against 7 h 00 "
+                    "(from 2026-02-18 to 2026-02-24, 7 nights); difference: -20 min."
+                )
+            ],
+        )
+
+    def test_last_90_days_compares_with_the_previous_90_days(self):
+        days = [
+            night((TODAY - timedelta(days=n)).isoformat(), minutes=440 if n < 90 else 400) for n in range(179, -1, -1)
+        ]
+        found = self.calculate("sleep", "compare_with_before", "last_90_days", days)
+        self.assertEqual(found["count"], 90)
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Sleep: 7 h 20 (from 2025-12-11 to 2026-03-10, 90 nights) against 6 h 40 "
+                    "(from 2025-09-12 to 2025-12-10, 90 nights); difference: +40 min."
+                )
+            ],
+        )
+
+    def test_yesterday_comparison_is_substituted_like_last_day(self):
+        found = self.calculate("sleep", "compare_with_before", "yesterday", overview_days())
+        self.assertEqual(found["period"], "last_28_days")
+        self.assertEqual(
+            self.texts(found)[0],
+            "This period cannot be compared with a previous one; the last 28 days are used instead.",
+        )
+
+
+class WeekdayTest(Base):
+    def test_each_weekday_extremes_and_the_weekend_comparison(self):
+        found = self.calculate("sleep", "by_weekday", "everything", weekday_nights())
+        self.assertEqual(found["count"], 28)
+        self.assertEqual(
+            self.texts(found),
+            [
+                "A night belongs to the day it ends.",
+                "Highest average: Sunday; lowest average: Tuesday.",
+                "Saturday and Sunday: 8 h 50 on average, against 7 h 40 Monday to Friday (+1 h 10).",
+                "Monday: 8 h 00 (4 nights)",
+                "Tuesday: 7 h 00 (4 nights)",
+                "Wednesday: 7 h 20 (4 nights)",
+                "Thursday: 7 h 40 (4 nights)",
+                "Friday: 8 h 20 (4 nights)",
+                "Saturday: 8 h 40 (4 nights)",
+                "Sunday: 9 h 00 (4 nights)",
+            ],
+        )
+
+    def test_short_period_substitutes_everything_and_too_few_weekdays_are_said(self):
+        days = [night("2026-03-02"), night("2026-03-09")]  # two Mondays, no second eligible weekday
+        found = self.calculate("sleep", "by_weekday", "last_7_days", days)
+        self.assertEqual(found["period"], "everything")
+        self.assertEqual(
+            self.texts(found),
+            [
+                "This period covers fewer than 28 days; everything is used instead.",
+                "A night belongs to the day it ends.",
+                "There is not enough data by weekday.",
+            ],
+        )
+
+    def test_extremes_need_five_weekdays_with_two_values(self):
+        days = []
+        for start in (date(2026, 2, 2), date(2026, 2, 9)):
+            days += [night((start + timedelta(days=n)).isoformat(), minutes=440 + n) for n in range(4)]
+        found = self.calculate("sleep", "by_weekday", "everything", days, today=date(2026, 2, 13))
+        self.assertFalse(any("Highest average" in text for text in self.texts(found)))
+        days += [night("2026-02-06", minutes=444), night("2026-02-13", minutes=444)]
+        found = self.calculate("sleep", "by_weekday", "everything", days, today=date(2026, 2, 13))
+        self.assertIn("Highest average: Friday; lowest average: Monday.", self.texts(found))
+
+    def test_sessions_are_counted_per_weekday_without_a_weekend_sentence(self):
+        sessions = [
+            session(date(2026, 3, 8), seq=1),
+            session(date(2026, 3, 8), seq=2),
+            session(date(2026, 3, 9), seq=3),
+        ]
+        found = self.calculate("sessions", "by_weekday", "everything", [], sessions)
+        self.assertEqual(self.texts(found), ["Monday: 1 session", "Sunday: 2 sessions"])
+
+
+class AfterSportTest(Base):
+    def test_sunday_sport_compares_the_monday_night_with_other_nights(self):
+        days, sessions = sport_nights()
+        found = self.calculate("sleep", "after_sport", "last_7_days", days, sessions)
+        self.assertEqual(found["period"], "everything")
+        self.assertEqual(found["count"], 10)
+        self.assertEqual(
+            self.texts(found),
+            [
+                "This period covers fewer than 28 days; everything is used instead.",
+                (
+                    "Sleep: 8 h 00 after a day with a session (5 nights) against 6 h 40 on other nights "
+                    "(5 nights); difference: +1 h 20."
+                ),
+                "This only compares the nights: a difference can come from chance, or from something other than sport.",
+            ],
+        )
+
+    def test_after_one_sport(self):
+        days, sessions = sport_nights()
+        for one in sessions[1:]:
+            one.sport = "Cycling"
+        found = self.calculate("sleep", "after_sport", "everything", days, sessions, sport="Cycling")
+        self.assertEqual(found["sport"], "Cycling")
+        self.assertEqual(found["understood"], "Sleep (Cycling) · after sport · Everything")
+        self.assertIn("a session: 4; other nights: 6", self.texts(found)[0])
+
+    def test_after_sport_needs_five_nights_on_each_side(self):
+        days, sessions = sport_nights()
+        found = self.calculate("sleep", "after_sport", "everything", days, sessions[1:])
+        self.assertEqual(
+            self.texts(found),
+            ["Nights after a day with a session: 4; other nights: 6. At least 5 are needed on each side."],
+        )
+        days = [d for d in days if d.date != "2026-02-03"]
+        found = self.calculate("sleep", "after_sport", "everything", days, sessions)
+        self.assertEqual(
+            self.texts(found),
+            ["Nights after a day with a session: 5; other nights: 4. At least 5 are needed on each side."],
+        )
+
+
+class JudgeDayTest(Base):
+    def test_one_day_is_compared_with_the_28_days_before_it(self):
+        days = [night((date(2026, 2, 14) + timedelta(days=n)).isoformat(), minutes=440) for n in range(24)]
+        days.append(night("2026-03-10", minutes=420))
+        found = self.calculate("sleep", "judge", "last_day", days)
+        texts = self.texts(found)
+        self.assertEqual(
+            texts[0],
+            "Sleep: 7 h 00 on 2026-03-10, against 7 h 20 usually (24 nights before): 20 min less.",
+        )
+        self.assertEqual(texts[1], "Only the most recent data is judged, not the asked period.")
+
+    def test_one_day_comparison_needs_seven_values_before(self):
+        for count in (6, 7):
+            with self.subTest(count=count):
+                start = date(2026, 3, 9) - timedelta(days=count - 1)
+                days = [night((start + timedelta(days=n)).isoformat(), minutes=440) for n in range(count)]
+                days.append(night("2026-03-10", minutes=420))
+                texts = self.texts(self.calculate("sleep", "judge", "last_day", days))
+                if count == 6:
+                    self.assertEqual(texts[0], "Only the most recent data is judged, not the asked period.")
+                else:
+                    self.assertEqual(
+                        texts[0],
+                        "Sleep: 7 h 00 on 2026-03-10, against 7 h 20 usually (7 nights before): 20 min less.",
+                    )
+
+    def test_yesterday_can_be_compared_even_when_a_newer_day_exists(self):
+        days = [night(f"2026-03-{n:02d}", minutes=440) for n in range(2, 9)]
+        days += [night("2026-03-09", minutes=420), night("2026-03-10", minutes=500)]
+        found = self.calculate("sleep", "judge", "yesterday", days)
+        self.assertEqual(
+            self.texts(found)[0],
+            "Sleep: 7 h 00 on 2026-03-09, against 7 h 20 usually (7 nights before): 20 min less.",
+        )
+
+    def test_yesterday_without_a_value_keeps_the_no_data_path(self):
+        days = [night((date(2026, 2, 20) + timedelta(days=n)).isoformat()) for n in range(7)]
+        days.append(night("2026-03-10"))
+        texts = self.texts(self.calculate("sleep", "judge", "yesterday", days))
+        self.assertEqual(texts[0], "Only the most recent data is judged, not the asked period.")
+        self.assertEqual(
+            texts[-2:],
+            ["Sleep: no data in this period.", "Months with data: March 2026, February 2026."],
+        )
+        self.assertFalse(any("usually (" in text for text in texts))
+
+    def test_the_value_of_the_day_is_said_once(self):
+        days = [night(f"2026-03-{n:02d}", minutes=440) for n in range(3, 10)] + [night("2026-03-10", minutes=420)]
+        texts = self.texts(self.calculate("sleep", "judge", "last_day", days))
+        self.assertEqual(sum("7 h 00" in text for text in texts), 1)
+        # Nothing to compare with: the value is still said, and one night is not an average.
+        texts = self.texts(self.calculate("sleep", "judge", "last_day", days[-1:]))
+        self.assertEqual(texts[-1], "Sleep: 7 h 00, on 2026-03-10, 1 night.")
+
+
+class OverviewTest(Base):
+    def test_old_data_is_said_even_after_a_new_weigh_in(self):
+        new = [weigh_in("2026-03-10", 70.0, "08:00:00")]
+        found = self.calculate("overview", "judge", "last_7_days", [night("2026-02-20")], weigh_ins=new)
+        texts = self.texts(found)
+        self.assertEqual(texts[0], "The last value is 18 days old.")
+
+    def test_overview_keeps_the_order_sources_sessions_and_last_weight(self):
+        sessions = [session(date(2026, 3, 5), minutes=30, seq=1), session(date(2026, 3, 9), minutes=60, seq=2)]
+        weights = [weigh_in("2026-03-10", 70.0, "08:00:00"), weigh_in("2026-03-10", 69.5, "18:00:00")]
+        advice = trends.Advice("duration", "good", "Invented advice.", "invented-source")
+        with mock.patch.object(trends, "advice", return_value=[advice]):
+            found = self.calculate("overview", "average", "everything", overview_days(), sessions, weigh_ins=weights)
+        self.assertEqual(found["measure"], "judge")
+        self.assertEqual(found["period"], "last_7_days")
+        self.assertEqual(found["understood"], "Overview · advice · Last 7 days")
+        self.assertEqual((found["first"], found["last"], found["count"]), ("2026-03-04", "2026-03-10", 7))
+        self.assertIsNone(found["sport"])
+        self.assertEqual(
+            self.texts(found),
+            [
+                "Invented advice.",
+                (
+                    "Sleep: 7 h 12 on average over the last 7 days, against 7 h 25 over the 28 days before "
+                    "(about the same)."
+                ),
+                "Sessions: 2 sessions, 1 h 30 in total over the last 7 days.",
+                "Weight: 69.5 kg on 2026-03-10 (last value).",
+            ],
+        )
+        self.assertEqual(found["items"][0]["level"], "good")
+        self.assertEqual(found["items"][0]["source"], "invented-source")
+
+    def sparse_overview(self, recent, before):
+        end = date(2026, 3, 3)
+        days = [night((end - timedelta(days=n)).isoformat(), minutes=445) for n in range(before - 1, -1, -1)]
+        days += [night((TODAY - timedelta(days=n)).isoformat(), minutes=432) for n in range(recent - 1, -1, -1)]
+        with mock.patch.object(trends, "advice", return_value=[]):
+            return self.calculate("overview", "judge", "everything", days)
+
+    def test_overview_averages_need_three_recent_and_seven_earlier_values(self):
+        for recent, before, shown in ((2, 7, False), (3, 6, False), (3, 7, True)):
+            with self.subTest(recent=recent, before=before):
+                texts = self.texts(self.sparse_overview(recent, before))
+                self.assertEqual(any("on average over the last 7 days" in text for text in texts), shown)
+
+    def test_overview_count_includes_session_and_weight_days(self):
+        found = self.calculate(
+            "overview",
+            "judge",
+            "everything",
+            [],
+            [session(date(2026, 3, 10))],
+            weigh_ins=[weigh_in("2026-03-09", 70.0)],
+        )
+        self.assertEqual(found["count"], 2)
+        self.assertEqual(
+            self.texts(found),
+            [
+                "Sessions: 1 session, 1 h 00 in total over the last 7 days.",
+                "Weight: 70.0 kg on 2026-03-09 (last value).",
+            ],
+        )
+
+    def test_overview_without_any_data_has_one_item(self):
+        found = self.calculate("overview", "judge", "everything")
+        self.assertEqual((found["first"], found["last"], found["count"]), (None, None, 0))
+        self.assertEqual(self.texts(found), ["Overview: no data in this period."])
+
+
+class SportTest(Base):
+    def may_sessions(self):
+        return [
+            session(date(2026, 5, 1), minutes=30, sport="Running", seq=1),
+            session(date(2026, 5, 2), minutes=60, sport="Cycling", seq=2),
+            session(date(2026, 5, 3), minutes=90, sport="Running", seq=3),
+        ]
+
+    def test_sports_are_ordered_by_count_then_name(self):
+        sessions = [
+            session(date(2026, 3, 1), sport="Running", seq=1),
+            session(date(2026, 3, 2), sport="Cycling", seq=2),
+            session(date(2026, 3, 3), sport="Running", seq=3),
+            session(date(2026, 3, 4), sport="Cycling", seq=4),
+            session(date(2026, 3, 5), sport="Swimming", seq=5),
+        ]
+        self.assertEqual(answers.sports(sessions), ["Cycling", "Running", "Swimming"])
+
+    def test_one_sport_filters_all_session_metrics_and_names_the_answer(self):
+        sessions = self.may_sessions()
+        cases = (
+            ("sessions", "total"),
+            ("session_time", "average"),
+            ("session_distance", "average"),
+            ("session_hr", "average"),
+        )
+        for metric, measure in cases:
+            with self.subTest(metric=metric):
+                found = self.calculate(
+                    metric, measure, "2026-05", [], sessions, today=date(2026, 6, 1), sport="Running"
+                )
+                self.assertEqual(found["count"], 2)
+                self.assertEqual(found["sport"], "Running")
+        found = self.calculate("sessions", "total", "2026-05", [], sessions, today=date(2026, 6, 1), sport="Running")
+        self.assertEqual(found["understood"], "Sessions (Running) · total · May 2026")
+        self.assertEqual(
+            self.texts(found),
+            ["Sessions: 2 in total, from 2026-05-01 to 2026-05-31, 2 sessions."],
+        )
+        found = self.calculate("sessions", "total", "2026-05", [], sessions, today=date(2026, 6, 1))
+        self.assertIsNone(found["sport"])
+
+    def test_judge_with_a_sport_uses_the_next_measure_without_advice(self):
+        sessions = self.may_sessions()
+        with mock.patch.object(trends, "advice", side_effect=AssertionError("advice must not be used")):
+            found = self.calculate(
+                "sessions", "judge", "2026-05", [], sessions, today=date(2026, 6, 1), sport="Running"
+            )
+            self.assertEqual(found["measure"], "total")
+            found = self.calculate(
+                "session_time", "judge", "2026-05", [], sessions, today=date(2026, 6, 1), sport="Running"
+            )
+            self.assertEqual(found["measure"], "average")
+
+    def test_unknown_sport_is_refused_and_a_sport_is_ignored_for_other_metrics(self):
+        sessions = self.may_sessions()
+        with self.assertRaisesRegex(ValueError, "invalid request"):
+            self.calculate("sessions", "total", "everything", [], sessions, sport="Swimming")
+        found = self.calculate("sleep", "average", "last_day", [night("2026-03-10")], sessions, sport="Swimming")
+        self.assertIsNone(found["sport"])
+        self.assertEqual(self.texts(found), ["Sleep: 7 h 20, on 2026-03-10, 1 night."])
+
+
+class NewFrenchTest(Base):
+    def test_french_by_weekday_sentence(self):
+        i18n.use("fr")
+        found = self.calculate("sleep", "by_weekday", "everything", weekday_nights())
+        texts = self.texts(found)
+        self.assertEqual(texts[0], "Une nuit appartient au jour où elle se termine.")
+        self.assertEqual(
+            texts[2],
+            "Samedi et dimanche : 8 h 50 en moyenne, contre 7 h 40 du lundi au vendredi (+1 h 10).",
+        )
+        self.assertEqual(texts[3], "Lundi : 8 h 00 (4 nuits)")
+
+    def test_french_after_sport_sentence(self):
+        i18n.use("fr")
+        days, sessions = sport_nights()
+        found = self.calculate("sleep", "after_sport", "everything", days, sessions)
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Sommeil : 8 h 00 après un jour avec une séance (5 nuits) contre 6 h 40 les autres nuits "
+                    "(5 nuits) ; différence : +1 h 20."
+                ),
+                "C'est une simple comparaison : un écart peut venir du hasard, ou d'autre chose que le sport.",
+            ],
+        )
+
+    def test_french_overview_sentence(self):
+        i18n.use("fr")
+        with mock.patch.object(trends, "advice", return_value=[]):
+            found = self.calculate("overview", "judge", "everything", overview_days())
+        self.assertEqual(
+            self.texts(found),
+            [
+                (
+                    "Sommeil : 7 h 12 en moyenne sur les 7 derniers jours, contre 7 h 25 sur les 28 jours "
+                    "précédents (environ pareil)."
+                )
+            ],
+        )
 
 
 if __name__ == "__main__":

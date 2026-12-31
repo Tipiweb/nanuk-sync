@@ -125,6 +125,7 @@ def collect(app: App, serials: list[str], languages: list[str]) -> tuple[dict, d
             keep(request_key("GET", f"{base}/home"), lang, app.home(serial))
             menu = app.ask_menu(serial)
             menu["error"] = ASK[lang]
+            menu["sports"] = []  # one stored answer for each sport would be too many files
             keep(request_key("GET", f"{base}/ask"), lang, menu)
             group = {}
             for metric in answers.METRICS:

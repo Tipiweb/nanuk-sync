@@ -183,12 +183,14 @@ avec une vraie clé.
 
 ### Questions sur vos données
 
-`nanuk ask` et l'assistant de l'*Accueil* calculent une réponse à partir de trois choix : une mesure, un calcul et une période. Les
-menus se passent d'IA : `nanuk ask --metric sleep --period last_28_days`. Pour demander avec vos mots, installez vous-même
-[Ollama](https://ollama.com) et un modèle ; Nanuk n'en télécharge jamais. Le modèle, sur votre ordinateur seulement, fait alors
-juste ces trois choix : il reçoit votre question, les noms des mesures et les mois avec des données, jamais une valeur, et il
-n'écrit rien de ce qui est affiché. `nanuk ask --prompt "…"` montre exactement ce qu'il recevrait. Il peut encore mal lire une
-question : chaque réponse commence par ce qui a été compris, et les menus la corrigent. Ce n'est pas un avis médical.
+`nanuk ask` et l'assistant de l'*Accueil* calculent une réponse à partir de quelques choix : une mesure, un calcul, une
+période et, pour les séances, un sport. Les menus se passent d'IA : `nanuk ask --metric sleep --period last_28_days`.
+Pour demander avec vos mots (« comment je vais ? », « je dors mieux après le sport ? », puis « et en mai ? »), installez
+vous-même [Ollama](https://ollama.com) et un modèle ; Nanuk n'en télécharge jamais. Le modèle, sur votre ordinateur
+seulement, fait alors juste ces choix : il reçoit votre question et la précédente, les noms des mesures et de vos sports,
+et les mois possibles, jamais une valeur, et il n'écrit rien de ce qui est affiché. `nanuk ask --prompt "…"`
+montre exactement ce qu'il recevrait. Il peut encore mal lire une question : chaque réponse commence par ce qui a été
+compris, et les menus la corrigent. Ce n'est pas un avis médical.
 
 ### Vie privée
 
