@@ -1607,6 +1607,7 @@ function showApp(section) {
   choice("web.language", about.languages, lang, value => {
     localStorage.setItem("language", value);
     sessionStorage.setItem("tab", "settings"); // come back here
+    sessionStorage.setItem("settings", "web.app");
     location.reload();
   });
   choice("web.background", { on: "", off: "" }, movingSky() ? "on" : "off", value => {
@@ -1669,6 +1670,9 @@ async function showWatchSettings(section) {
   add(words, "p", { className: "muted", textContent: locked
     ? (found.date ? t("web.settings_copy", { date: `${fullDay(found.date)}, ${time(found.date)}` }) : "")
     : [d?.clock && t("web.clock", { time: `${fullDay(d.clock)}, ${time(d.clock)}` }), t("web.backup")].filter(Boolean).join(" · ") });
+  const profile = document.querySelector('.settings-list [data-page="web.settings_profile"]');
+  profile.hidden = !found.items.some(s => groupPage(s.group) === profile.dataset.page);
+  if (profile.hidden && settingsPage === profile.dataset.page) document.querySelector(".settings-list button").click();
   if (!found.items.length) return empty(view, "web.no_settings");
 
   const changes = {}, invalid = new Set();
@@ -1681,12 +1685,16 @@ async function showWatchSettings(section) {
     const n = Object.keys(changes).length;
     pendingChanges = n > 0;
     bar.hidden = !n;
+    // Seen from the other pages too.
+    for (const b of document.querySelectorAll(".settings-list button")) {
+      b.classList.toggle("unsaved", found.items.some(s => s.key in changes && groupPage(s.group) === b.dataset.page));
+    }
     count.textContent = t("web.settings_changes", { n });
     save.disabled = invalid.size > 0;
   };
   update();
   for (const [group, present] of Map.groupBy(found.items, s => s.group)) {
-    const card = add(groups, "section", { className: "card" });
+    const card = add(groups, "section", { className: "card", "data-page": groupPage(group) });
     add(card, "h3", { textContent: t(`group.${group}`) });
     const fields = add(card, "div", { className: "fields" });
     for (const s of present) {
@@ -1730,17 +1738,42 @@ async function showWatchSettings(section) {
 }
 let pendingChanges = false; // never throw away what the person is typing
 
+const SETTINGS_PAGES = {
+  "web.settings_watch": "M8 7l.7-4h6.6l.7 4M8 17l.7 4h6.6l.7-4M12 9.5V12l1.8 1.2M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z",
+  "web.settings_profile": "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.5 20.5a7.5 7.5 0 0 1 15 0",
+  "web.app": "M4 7h9M17 7h3M4 17h3M11 17h9M17 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM11 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+  "web.ask": "M12 3l2 6.5 7 2.5-7 2.5-2 6.5-2-6.5L3 12l7-2.5z",
+  "web.your_data": "M20 6c0 1.7-3.6 3-8 3S4 7.7 4 6s3.6-3 8-3 8 1.3 8 3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+};
+/** The settings of the watch are on two pages, which are saved together. */
+const groupPage = group => ["format", "body"].includes(group) ? "web.settings_profile" : "web.settings_watch";
+let settingsPage = sessionStorage.getItem("settings"); // kept when the page is drawn again, after a copy for example
+sessionStorage.removeItem("settings");
+
+/** One page at a time. All are built at once: a change not saved yet is still there on the way back. */
 function showSettings(view) {
   const page = add(view, "div", { className: "settings" });
-  const list = add(page, "div", { className: "settings-list" }), content = add(page, "div");
-  const section = key => {
-    const part = add(content, "section");
-    add(part, "h2", { textContent: t(key) });
-    add(list, "button", { textContent: t(key), onclick: () => part.scrollIntoView({ behavior: "smooth", block: "start" }) });
-    return part;
+  const list = add(page, "nav", { className: "settings-list", "aria-label": t("web.settings") }), content = add(page, "div");
+  const parts = {}, buttons = {};
+  const turnTo = key => {
+    settingsPage = key;
+    for (const k in parts) {
+      parts[k].hidden = parts[k] !== parts[key];
+      k === key ? buttons[k].setAttribute("aria-current", "page") : buttons[k].removeAttribute("aria-current");
+    }
+    watch.dataset.page = key;
+    watch.firstChild.textContent = t(watch.hidden ? "web.settings_watch" : key);
   };
-  const watch = section("web.settings_watch");
+  for (const key in SETTINGS_PAGES) {
+    if (key === "web.settings_profile") parts[key] = parts["web.settings_watch"]; // the same page, with other cards
+    else add(parts[key] = add(content, "section", { className: "settings-page" }), "h2", { textContent: t(key) });
+    buttons[key] = add(list, "button", { "data-page": key, onclick: () => { turnTo(key); scrollTo(0, 0); } });
+    icon(buttons[key], SETTINGS_PAGES[key]);
+    buttons[key].append(t(key));
+  }
+  const watch = parts["web.settings_watch"];
   watch.id = "watch-settings";
+  turnTo(settingsPage in parts ? settingsPage : "web.settings_watch");
   if (device()) {
     const { serial: own, name } = device();
     const input = add(null, "input", { type: "text", maxLength: 30, className: "wide", placeholder: name, value: localStorage.getItem(`name-${own}`) ?? "" });
@@ -1749,12 +1782,12 @@ function showSettings(view) {
       given ? localStorage.setItem(`name-${own}`, given) : localStorage.removeItem(`name-${own}`);
       refresh();
     };
-    field(add(watch, "section", { className: "card" }), t("web.device_name"), input);
+    field(add(watch, "section", { className: "card", "data-page": "web.settings_watch" }), t("web.device_name"), input);
   }
   add(watch, "div");
-  showApp(section("web.app"));
-  showAssistantSettings(section("web.ask"));
-  const stored = section("web.your_data"), kept = add(stored, "div"), start = add(stored, "div");
+  showApp(parts["web.app"]);
+  showAssistantSettings(parts["web.ask"]);
+  const stored = parts["web.your_data"], kept = add(stored, "div"), start = add(stored, "div");
   showStorage(kept);
   showBackup(kept);
   if (serial) showStartDate(start);

@@ -11,6 +11,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
   today's steps at once
 - The assistant is on the home page, in place of the *Questions* tab. Four questions are answered without any AI model;
   the model is chosen in the settings
+- The settings are in five pages, with a menu at the left: the watch, the profile, the application, the assistant and
+  the data
 - The settings of the watch are shown without the cable, as they were last copied. They unlock when it is plugged in
 - The settings tell where the data is, how much there is, and that an update does not touch it. A device can be named
 - An online demo of the web app with invented data: https://tipiweb.github.io/nanuk-sync/

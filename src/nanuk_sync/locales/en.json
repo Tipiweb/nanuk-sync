@@ -761,6 +761,7 @@
     "other": "files copied"
   },
   "web.settings_watch": "My watch",
+  "web.settings_profile": "Profile and formats",
   "web.settings_live": "Plugged in over USB: you can change everything.",
   "web.settings_copy": "These are the ones of the last copy ({date}). The page unlocks by itself as soon as the watch is plugged in.",
   "web.settings_changes": {
