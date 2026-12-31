@@ -703,6 +703,17 @@ def cmd_web(args) -> None:
     serve(args.dir, args.http_port, not args.no_browser)
 
 
+def cmd_app(args) -> None:
+    from . import window
+    from .web import serve
+
+    if not window.available():
+        print(t("cli.app_no_gtk"), file=sys.stderr)
+        serve(args.dir, args.http_port, True)
+        return
+    raise SystemExit(window.run(args.dir, args.http_port))
+
+
 class _Parser(argparse.ArgumentParser):
     """An argument parser with translated headings."""
 
@@ -833,6 +844,8 @@ def parser() -> argparse.ArgumentParser:
     c = command("web", cmd_web)
     c.add_argument("--http-port", type=int, default=8017, help=t("cli.help.http_port"))
     c.add_argument("--no-browser", action="store_true", help=t("cli.help.no_browser"))
+    c = command("app", cmd_app)
+    c.add_argument("--http-port", type=int, default=8017, help=t("cli.help.http_port"))
     return p
 
 

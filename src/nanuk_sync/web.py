@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import errno
 import hmac
 import json
 import re
@@ -36,6 +37,7 @@ from . import (
     home,
     i18n,
     report,
+    running,
     scale,
     settings,
     trends,
@@ -50,6 +52,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 UPLOAD_MAX = 2 << 30
 # Seconds that a request waits for the end of a conversation with a device. A copy can last minutes.
@@ -266,6 +269,14 @@ class App:
                 threads.append(self._weigh_thread)
         for thread in threads:
             thread.join(max(0.0, deadline - time.monotonic()))
+
+    def busy(self) -> bool:
+        """Whether a copy or a weigh-in is still running."""
+        with self._jobs_lock:
+            copying = any(state["running"] for state in self._jobs.values())
+        with self._weigh_lock:
+            weighing = self._weigh_state is not None and self._weigh_state["running"]
+        return copying or weighing
 
     def settings(self, serial: str) -> list[dict]:
         with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
@@ -648,15 +659,40 @@ def make_server(app: App, http_port: int) -> ThreadingHTTPServer:
     return server
 
 
+def already_running(root: Path, port: int, browser: bool) -> None:
+    """The port is taken: open the Nanuk that runs there, or say why it cannot be used."""
+    found = running.find(port)
+    if found is not None and Path(found["root"]).resolve() == root.resolve():
+        print(t("cli.already_running"), flush=True)
+        print(found["address"], flush=True)
+        if browser:
+            webbrowser.open(found["address"])
+        return
+    if found is not None:
+        raise ValueError(t("error.port_other_folder", port=port, directory=found["root"]))
+    raise ValueError(t("error.port_other_program", port=port))
+
+
 def serve(root: Path, http_port: int, browser: bool) -> None:
     app = App(root)
-    server = make_server(app, http_port)
-    address = f"http://127.0.0.1:{server.server_port}/?token={app.token}"
-    print(f"{address}\n{t('cli.stop')}", flush=True)
-    if browser:
-        webbrowser.open(address)
     try:
-        with server:
+        server = make_server(app, http_port)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE or not http_port:
+            raise  # only a taken port is concerned, and port 0 is never taken
+        already_running(root, http_port, browser)
+        return
+    with server:
+        address = f"http://127.0.0.1:{server.server_port}/?token={app.token}"
+        try:
+            running.write(server.server_port, address, root)
+        except OSError as e:
+            print(f"nanuk: {e}", file=sys.stderr)  # only the next start would miss it
+        print(f"{address}\n{t('cli.stop')}", flush=True)
+        if browser:
+            webbrowser.open(address)
+        try:
             server.serve_forever()
-    finally:
-        app.stop()
+        finally:
+            app.stop()
+            running.remove(server.server_port)

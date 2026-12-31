@@ -41,6 +41,8 @@ RETRY_BASE = 60.0  # the first pause after a failed copy, in seconds
 MAX_PAUSE = 10 * 60.0  # the pause grows from one failure to the next, up to ten minutes
 RESTART_SEC = 60  # seconds before systemd or launchd starts a crashed copy again
 
+PACKAGED = Path("/usr/share/nanuk-sync")  # see tools/build_deb.py
+PACKAGED_COMMAND = "/usr/bin/nanuk"
 UNIT = "nanuk-sync-auto.service"
 PLIST = "nanuk-sync-auto.plist"
 LABEL = "nanuk-sync-auto"
@@ -169,7 +171,9 @@ def _program(directory: Path | None = None, device: str | None = None) -> list[s
     --dir and --device are kept when they were given, so that the service
     copies where the person copies.
     """
-    command = [sys.executable, "-m", "nanuk_sync"]
+    # The .deb keeps the package out of Python's path: only its own command finds it.
+    packaged = Path(__file__).resolve().parent.parent == PACKAGED
+    command = [PACKAGED_COMMAND] if packaged else [sys.executable, "-m", "nanuk_sync"]
     if directory is not None:
         command += ["--dir", str(directory.absolute())]
     if device:

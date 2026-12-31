@@ -4,6 +4,10 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- Nanuk as an application on Linux: a .deb package with an icon in the menu, the udev rule, and `nanuk app`, which opens
+  the web app in a window of its own ([docs/linux.md](docs/linux.md)). It uses GTK and WebKit from the system; without
+  them, `nanuk app` opens the browser
+- `nanuk web` started twice opens the page that is already there, instead of "Address already in use"
 - A home page in the web app, in place of *Overview*: widgets for the last night, the heart rate, its variability and the
   breathing at night, the nervous balance, activity, weight, the last session and the week. Each opens its detail, and
   *Customize* hides or moves them. One or two sentences compare the last night with your own past, without a score

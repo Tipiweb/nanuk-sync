@@ -1,6 +1,6 @@
 """Run the web app with two simulated devices and invented data.
 
-    python3 tools/demo.py [--http-port 8018] [--no-browser]
+    python3 tools/demo.py [--http-port 8018] [--no-browser | --window]
 
 Nothing real is read or written: the data lives in a temporary directory.
 """
@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 from fake import FakeLoop, FakeWatch, clock, date, local, packed
 
-from nanuk_sync import bluetooth, cli, i18n, scale, weight, wire
+from nanuk_sync import bluetooth, cli, i18n, scale, weight, window, wire
 from nanuk_sync.device import Port, Watch
 from nanuk_sync.web import serve
 
@@ -201,6 +201,7 @@ def main():
     options = ArgumentParser(description="Nanuk Sync with simulated devices")
     options.add_argument("--http-port", type=int, default=8018)
     options.add_argument("--no-browser", action="store_true")
+    options.add_argument("--window", action="store_true", help="in a window of its own, like `nanuk app`")
     args = options.parse_args()
 
     i18n.use(i18n.system_language())
@@ -230,7 +231,10 @@ def main():
             when = today.replace(hour=7) - timedelta(days=ago, minutes=rng.randrange(40))
             weight.add(Path(directory) / "data/DEMO0001", when, round(70 + math.sin(ago / 20) + rng.gauss(0, 0.4), 1))
         try:
-            serve(Path(directory) / "data", args.http_port, not args.no_browser)
+            if args.window:
+                window.run(Path(directory) / "data", args.http_port)
+            else:
+                serve(Path(directory) / "data", args.http_port, not args.no_browser)
         except KeyboardInterrupt:
             pass
 

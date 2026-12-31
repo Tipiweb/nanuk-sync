@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+configure)
+    # Byte-compile for the system Python, when the helper is there.
+    if command -v py3compile >/dev/null 2>&1; then
+        py3compile -p nanuk-sync /usr/share/nanuk-sync
+    fi
+    # A watch plugged in before the install must work at once. In a container
+    # udevadm is missing or fails, and that must not fail the installation.
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload || true
+        # The rule reads the vendor from the parent of these devices, which --attr-match does not look at.
+        udevadm trigger --action=change --subsystem-match=tty --property-match=ID_VENDOR_ID=0da4 || true
+        udevadm trigger --action=change --subsystem-match=hidraw || true
+    fi
+    ;;
+esac

@@ -38,7 +38,12 @@ In English and French. Written in Python (3.11+), with no dependencies.
 
 **On a Mac**, follow the [step-by-step guide](docs/mac.md): two lines to copy, even if you have never opened the Terminal.
 
-**On Linux**, with [uv](https://docs.astral.sh/uv/getting-started/installation/) (or `pipx install` with the same address):
+**On Linux**, one of two ways is enough.
+
+The [.deb package](docs/linux.md), on Debian 12 or later and Ubuntu 24.04 or later, installs the command, the udev rule and
+an icon that opens Nanuk in a window of its own. The file is attached to each release, from the next one on.
+
+Or use [uv](https://docs.astral.sh/uv/getting-started/installation/) (or `pipx install` with the same address):
 
 ```sh
 uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
@@ -56,6 +61,7 @@ To install the version in development: `uv tool install git+https://github.com/T
 
 ```sh
 nanuk web                       # open the web app
+nanuk app                       # the same in a window of its own (Linux)
 nanuk sync                      # copy new data, set the clock if it is off
 nanuk sync --bluetooth          # copy from a paired watch without a cable (Linux, experimental)
 nanuk auto                      # copy by itself, each time the watch is plugged in

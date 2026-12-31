@@ -78,3 +78,37 @@ jobs:
           nanuk web --no-browser > address.txt &
           sleep 3
           curl -sfL -c cookies -b cookies "$(head -1 address.txt)" | grep "Nanuk Sync"
+
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The package builds twice with the same bytes
+        run: |
+          python3 tools/build_deb.py --output dist/first
+          python3 tools/build_deb.py --output dist/second
+          cmp dist/first/*.deb dist/second/*.deb
+      - name: Install the package and the validators
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y ./dist/first/*.deb desktop-file-utils appstream
+      - name: The installed command answers, as in the job package
+        run: |
+          nanuk --lang fr --help
+          nanuk web --no-browser > address.txt &
+          sleep 3
+          curl -sfL -c cookies -b cookies "$(head -1 address.txt)" | grep "Nanuk Sync"
+      - name: The desktop entry and the metainfo are valid
+        run: |
+          desktop-file-validate /usr/share/applications/io.github.tipiweb.NanukSync.desktop
+          appstreamcli validate --no-net /usr/share/metainfo/io.github.tipiweb.NanukSync.metainfo.xml
+      - name: The udev rule is in place
+        run: test -f /usr/lib/udev/rules.d/70-nanuk-sync.rules
+      - name: Removing the package leaves nothing in /usr/share/nanuk-sync
+        run: |
+          sudo apt-get remove -y nanuk-sync
+          ! test -e /usr/share/nanuk-sync
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nanuk-sync-deb
+          path: dist/first/*.deb

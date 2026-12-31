@@ -115,7 +115,7 @@ input, select, textarea {
   font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis);
   border-radius: 6px; padding: 5px 8px; max-width: 150px;
 }
-#device { max-width: 220px; }
+#device { max-width: 280px; }
 input[type=number] { width: 90px; }
 .changed input, .changed select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 summary { cursor: pointer; color: var(--muted); }

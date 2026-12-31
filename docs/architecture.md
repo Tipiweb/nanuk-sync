@@ -26,6 +26,8 @@
 | `i18n.py`, `locales/` | texts in each language |
 | `cli.py` | the `nanuk` command |
 | `web.py`, `static/` | the local web app: a small JSON API and one page |
+| `running.py` | the note that Nanuk is already running on a port: one small private file per port, checked with the server before it is trusted |
+| `window.py` | `nanuk app`: the same web app in a window of its own (GTK 3 and WebKit2GTK through PyGObject, optional; without them, the browser) |
 
 ## Choices
 

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tipiweb.NanukSync</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Nanuk Sync</name>
+  <name xml:lang="fr">Nanuk Sync</name>
+  <summary>Copy, see and export the data of a Polar watch</summary>
+  <summary xml:lang="fr">Copier, consulter et exporter les données d'une montre Polar</summary>
+  <description>
+    <p>
+      Nanuk Sync copies training sessions, sleep, activity and recovery data from a Polar watch
+      over USB (or over Bluetooth on Linux), shows them in a small web app on this computer or in
+      the terminal, and can change the settings of the watch. No Polar account and no cloud: the
+      data stays here.
+    </p>
+    <p xml:lang="fr">
+      Nanuk Sync copie les séances, le sommeil, l'activité et la récupération d'une montre Polar
+      en USB (ou en Bluetooth sous Linux), les affiche dans une petite application web sur cet
+      ordinateur ou dans le terminal, et peut changer les réglages de la montre. Sans compte Polar
+      ni cloud : les données restent ici.
+    </p>
+    <p>
+      Nanuk Sync is an independent project, not made nor endorsed by Polar Electro. Polar, Grit X
+      and Loop are trademarks of Polar Electro Oy.
+    </p>
+    <p xml:lang="fr">
+      Nanuk Sync est un projet indépendant, ni fait ni approuvé par Polar Electro. Polar, Grit X et
+      Loop sont des marques de Polar Electro Oy.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.tipiweb.NanukSync.desktop</launchable>
+  <url type="homepage">https://github.com/Tipiweb/nanuk-sync</url>
+  <url type="bugtracker">https://github.com/Tipiweb/nanuk-sync/issues</url>
+  <url type="vcs-browser">https://github.com/Tipiweb/nanuk-sync</url>
+  <developer id="io.github.tipiweb">
+    <name>Tipiweb and the Nanuk Sync contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

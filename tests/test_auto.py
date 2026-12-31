@@ -415,6 +415,11 @@ class InstallTest(unittest.TestCase):
         ]
         self.assertEqual(self.commands, once + once)  # restart, not just enable --now
 
+    def test_the_deb_starts_its_own_command(self):
+        # The .deb keeps the package out of Python's path: `python3 -m nanuk_sync` would not find it.
+        with mock.patch.object(auto, "__file__", "/usr/share/nanuk-sync/nanuk_sync/auto.py"):
+            self.assertEqual(auto._program(Path("/invented"), None), ["/usr/bin/nanuk", "--dir", "/invented", "auto"])
+
     def test_install_macos(self):
         env, platform = self.mac()
         out = StringIO()

@@ -12,6 +12,8 @@ python3 tools/demo.py
 ```
 
 This opens the web app with two simulated devices and invented data. Nothing real is read or written.
+`--window` opens it as `nanuk app` does (Linux, with the packages named in `packaging/control`): try a download, a link and
+a restart by hand after a change to `window.py`, because the automatic tests have no screen.
 
 ## Run the checks
 

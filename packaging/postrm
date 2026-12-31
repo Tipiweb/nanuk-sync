@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# The rules file may be gone: let udev know, but never fail the removal
+# because udevadm is missing or fails (a container). The data of the person,
+# in their home, is never touched here or anywhere else in this package.
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || true
+fi

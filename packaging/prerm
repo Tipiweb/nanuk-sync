@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+remove|deconfigure)
+    # Remove the byte-compiled files, when the helper is there.
+    if command -v py3clean >/dev/null 2>&1; then
+        py3clean -p nanuk-sync
+    fi
+    ;;
+esac

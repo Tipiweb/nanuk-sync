@@ -1,0 +1,20 @@
+Package: nanuk-sync
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: Tipiweb <1151121+Tipiweb@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1
+Recommends: bluez
+Suggests: age
+Homepage: https://github.com/Tipiweb/nanuk-sync
+Description: Sync, export and configure Polar watches over USB
+ Nanuk Sync copies training sessions, sleep, activity and recovery data from
+ a Polar watch, over USB or over Bluetooth on Linux, and shows them in a
+ local web app or in the terminal. It can also change the settings of the
+ watch. No Polar account, no cloud: the data stays on this computer.
+ .
+ The package installs the nanuk command, a desktop entry that opens the app
+ in its own window (nanuk app), and the udev rule that gives access to the
+ watch.

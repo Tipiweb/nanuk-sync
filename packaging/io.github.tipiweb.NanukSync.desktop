@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Nanuk Sync
+GenericName=Watch sync
+GenericName[fr]=Synchronisation de montre
+Comment=Copy, see and export the data of a Polar watch, without a Polar account
+Comment[fr]=Copier, consulter et exporter les données d'une montre Polar, sans compte Polar
+Exec=/usr/bin/nanuk app
+Icon=io.github.tipiweb.NanukSync
+Terminal=false
+Categories=Utility;
+StartupWMClass=io.github.tipiweb.NanukSync
+Keywords=Polar;watch;sync;sleep;sport;
+Keywords[fr]=Polar;montre;synchronisation;sommeil;sport;
