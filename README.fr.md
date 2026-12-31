@@ -197,22 +197,18 @@ votre utilisateur, mais elles ne sont pas chiffrées.
 
 ## Appareils reconnus
 
-| Appareil | USB | Lecture | Réglages et heure |
-|---|---|---|---|
-| Grit X Pro (`INW3N_V2`) | série | testée | heure testée ; heure de l'alarme changée et vue à l'écran, autres réglages seulement réécrits à l'identique |
-| Autres montres récentes (Vantage, Ignite, Pacer...) | série | devrait marcher | devrait marcher, non testé |
-| Loop 2 | HID | testée (la première synchronisation prend quelques minutes) | heure testée ; réglages écrits et relus |
-| Autres appareils anciens (Loop, M200, M400, M430, V800...) | HID | devrait marcher, non testé | devrait marcher, non testé |
+| Appareil | État |
+|---|---|
+| Grit X Pro | **marche** : copie, heure, alarme ; Bluetooth et itinéraires GPX expérimentaux |
+| Loop 2 | **marche** : copie, heure, alarme ; sommeil estimé, sans phases |
+| Autres montres récentes (Vantage, Ignite, Pacer...) | devrait marcher, personne n'a essayé |
+| Autres appareils anciens (Loop, M200, M400, M430, V800...) | devrait marcher, personne n'a essayé |
 
-Le sommeil déduit des classes d'activité des appareils qui n'écrivent pas SLEEPRES (comme le Loop 2) n'affiche que le
-sommeil et les interruptions, sans phases ; comparé à SLEEPRES sur dix nuits d'une montre, il était environ 15 à 60
-minutes plus long, et les autres appareils ne sont pas testés.
+Un seul appareil de chaque a été essayé, sous Linux ; aucune montre n'a encore été branchée sur un Mac.
+[Les montres testées](docs/watches.fr.md) dit ce qui a été vérifié sur chacune, et comment essayer la vôtre sans rien y changer.
 
-Vous avez un autre modèle ? [Signalez-le](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), que cela marche ou
-non.
-
-Les tests ci-dessus ont été faits sous Linux. Sur macOS, aucune montre n'a encore été essayée : la recherche des appareils
-est vérifiée sur de vrais Mac, le reste seulement contre des simulations.
+Vous avez un autre modèle ? [Signalez-le](https://github.com/Tipiweb/nanuk-sync/issues/new?template=device.yml), que cela marche
+ou non.
 
 ## Contribuer
 

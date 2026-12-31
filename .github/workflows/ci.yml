@@ -16,6 +16,7 @@ jobs:
       - run: pipx run ruff==0.17.8 check --output-format github .
       - run: pipx run ruff==0.17.8 format --check .
       - run: node --check --input-type=module < src/nanuk_sync/static/app.js
+      - run: pipx run yamllint==1.38.0 --no-warnings -d relaxed .github  # GitHub hides an issue form that has a syntax error
 
   tests:
     runs-on: ubuntu-latest

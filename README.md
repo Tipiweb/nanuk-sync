@@ -190,22 +190,18 @@ encrypted.
 
 ## Supported devices
 
-| Device | USB | Read | Change settings and clock |
-|---|---|---|---|
-| Grit X Pro (`INW3N_V2`) | serial | tested | clock tested; alarm time changed and seen on screen, other settings only written back unchanged |
-| Other recent watches (Vantage, Ignite, Pacer...) | serial | should work | should work, untested |
-| Loop 2 | HID | tested (the first sync takes a few minutes) | clock tested; settings written and read back |
-| Other older devices (Loop, M200, M400, M430, V800...) | HID | should work, untested | should work, untested |
+| Device | State |
+|---|---|
+| Grit X Pro | **works**: copy, clock, alarm; Bluetooth and GPX routes are experimental |
+| Loop 2 | **works**: copy, clock, alarm; sleep is estimated, without stages |
+| Other recent watches (Vantage, Ignite, Pacer...) | should work, nobody has tried |
+| Other older devices (Loop, M200, M400, M430, V800...) | should work, nobody has tried |
 
-Sleep derived from the activity classes of devices that do not write SLEEPRES (such as the Loop 2) shows sleep and
-interruptions only, without stages; against SLEEPRES on ten nights of one watch it was about 15 to 60 minutes
-longer, and other devices are untested.
+One device of each was tried, on Linux; no watch has been plugged into a Mac yet. [Tested watches](docs/watches.md) says
+what was checked on each, and how to try yours without changing anything on it.
 
-Do you have another model? Please [report it](https://github.com/Tipiweb/nanuk-sync/issues/new/choose), whether it works
-or not.
-
-The tests above were made on Linux. On macOS, no watch has been tried yet: looking for devices is checked on
-real Macs, the rest only against simulations.
+Do you have another model? Please [report it](https://github.com/Tipiweb/nanuk-sync/issues/new?template=device.yml), whether it
+works or not.
 
 ## Contributing
 

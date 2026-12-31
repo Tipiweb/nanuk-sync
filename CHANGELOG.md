@@ -5,6 +5,8 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 ## Unreleased
 
 - An online demo of the web app with invented data: https://tipiweb.github.io/nanuk-sync/
+- The list of the tested watches, with what was checked on each and how to try another one ([docs/watches.md](docs/watches.md))
+- The form to report a device on GitHub, which had a syntax error, is repaired and simpler to fill in
 
 ## 0.2.0 (2026-12-31)
 

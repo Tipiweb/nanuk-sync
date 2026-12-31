@@ -1,39 +1,62 @@
 name: Device report / Retour sur un appareil
-description: Tell us how another Polar model behaves / Dites-nous comment se comporte un autre modèle Polar
+description: Tell us how your Polar model behaves / Dites-nous comment se comporte votre modèle Polar
 title: "Device: "
 labels: [device]
 body:
   - type: markdown
     attributes:
       value: |
-        Reading is safe to try. Changing settings on an untested model is at your own risk.
-        La lecture est sans danger. Modifier les réglages d'un modèle non testé est à vos risques.
+        `nanuk info`, `nanuk ls /` and `nanuk sync --no-clock` only read. Changing settings on an untested model is at your own risk.
+        `nanuk info`, `nanuk ls /` et `nanuk sync --no-clock` ne font que lire. Modifier les réglages d'un modèle non testé est à vos risques.
 
-        **Never attach files from your watch. / Ne joignez jamais de fichiers de votre montre.**
+        **Never attach files from your watch: they hold health data and places. / Ne joignez jamais de fichiers de votre montre : ils contiennent des données de santé et des lieux.**
   - type: input
     id: model
     attributes:
       label: Model / Modèle
+      placeholder: Vantage V2
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version, from the "About" menu of the watch / Version du logiciel, dans le menu « À propos » de la montre
+  - type: input
+    id: system
+    attributes:
+      label: nanuk --version, system / système
+      placeholder: Nanuk Sync 0.2.0, Ubuntu 26.04 or macOS 15
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Is the data copied? / Les données sont-elles copiées ?
+      options:
+        - Yes / Oui
+        - In part / En partie
+        - No / Non
     validations:
       required: true
   - type: textarea
     id: info
     attributes:
-      label: nanuk info, nanuk ls /, lsusb -d 0da4: (Linux)
-      description: Remove the serial number. / Retirez le numéro de série.
+      label: "nanuk info, nanuk ls /, lsusb -d 0da4: (Linux)"
+      description: Remove the serial number. Paste the error message if there is one. / Retirez le numéro de série. Collez le message d'erreur s'il y en a un.
       render: text
     validations:
       required: true
   - type: checkboxes
     id: works
     attributes:
-      label: What works / Ce qui marche
+      label: What is right, compared with the watch or Polar Flow / Ce qui est juste, comparé à la montre ou à Polar Flow
       options:
-        - label: nanuk sync
-        - label: nanuk sessions
-        - label: nanuk days
-        - label: nanuk clock --set
-        - label: nanuk set (seen on the screen of the watch / vu sur l'écran de la montre)
+        - label: Sleep / Sommeil
+        - label: Steps and activity / Pas et activité
+        - label: Sessions / Séances
+        - label: Clock, after nanuk clock --set / Heure, après nanuk clock --set
+        - label: A setting changed with nanuk set, seen on the screen / Un réglage changé avec nanuk set, vu à l'écran
+        - label: Bluetooth copy (Linux) / Copie par Bluetooth (Linux)
   - type: textarea
     id: notes
     attributes:
