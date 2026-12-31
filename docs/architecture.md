@@ -12,6 +12,7 @@
 | `data.py` | turns the copied files into sessions, points, days and nights |
 | `weight.py` | keeps the weigh-ins of each device, one small file per weigh-in; [weigh-ins](weight.md) |
 | `trends.py` | averages, records and [advice](advice.md) |
+| `home.py` | the home page: last night, heart at night, activity, weight, last session and week, with its sentences; [rules](advice.md) |
 | `heart.py` | the heart rate over a day, and the [expected range](heart.md) of an optional, separate model |
 | `timestral_run.py` | run by that separate Python, never imported |
 | `answers.py` | turns a (metric, measure, period) choice into computed sentences, without AI or network; [rules](answers.md) |

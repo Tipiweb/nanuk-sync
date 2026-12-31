@@ -1,6 +1,6 @@
 # Body weight
 
-`nanuk weight` and the *Overview* tab of the web app keep the weigh-ins of each device, in kilograms, taken with a
+`nanuk weight` and the *Home* tab of the web app keep the weigh-ins of each device, in kilograms, taken with a
 paired Polar Balance scale. This was tested with one Polar Balance (firmware 1.00); no other scale has been tried.
 
 ## Pairing (Linux)
@@ -12,7 +12,7 @@ replaces the first.
 
 ## Weighing in
 
-Press the *Weigh in* button of the *Overview* tab, or run:
+Press the *Weigh in* button of the *Home* tab, or run:
 
 ```
 nanuk weight --weigh     # wait two minutes for the scale, and keep the weight for this device

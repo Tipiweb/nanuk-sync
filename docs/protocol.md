@@ -96,7 +96,7 @@ activity of the day to its files at midnight, when the USB cable is connected, o
 | `/U/0/<day>/DSUM/DSUM.BPB` | steps, distance, calories, and time at each intensity; can start again from zero after a restart. Field 7 holds eight durations (messages of hours, minutes, seconds): 1 not worn, 2 sleep, 3 sedentary, 4 light, 5 and 6 moderate, 7 and 8 vigorous — the activity class plus one, with not worn first. Checked against the activity classes on 46 days |
 | `/U/0/<day>/ACT/ASAMPL<n>.BPB` | steps of each minute (field 5) and activity classes (field 7); one file for each start of the watch |
 | `/U/0/<day>/SLEEP/SLEEPRES.BPB` | sleep phases; absent on devices such as the Loop 2, which write activity classes only |
-| `/U/0/<day>/NR/NR.BPB` | overnight recovery |
+| `/U/0/<day>/NR/NR.BPB` | overnight recovery, from half an hour to four and a half hours of sleep: mean beat interval (8, ms), RMSSD (9, ms) and breathing interval (10, ms); the balance of the nervous system against the person's own nights (3, about -10 to +10, -100 when not computed). Named in [Polar's published definition](https://github.com/polarofficial/polar-ble-sdk/blob/master/sources/Android/android-communications/library/src/sdk/proto/nightly_recovery.proto); on one watch the breathing stayed within a few breaths a minute from night to night |
 | `/U/0/<day>/NR/AUTOS.BPB`, `/U/0/AUTOS/AUTOS<nnn>.BPB` | heart rate the watch measures by itself; [below](#automatic-heart-rate) |
 | `/U/0/<day>/E/<time>/TSESS.BPB` | summary of a session |
 | `/U/0/<day>/E/<time>/00/` | one exercise: `BASE`, `SPORT`, `STATS`, `ZONES`, `LAPS`, `SAMPLES` and `ROUTE` |

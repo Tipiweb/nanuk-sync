@@ -68,20 +68,6 @@ _PERIOD_KEYS = {
     "this_year": "answers.period.this_year",
     "everything": "answers.period.everything",
 }
-_MONTH_KEYS = (
-    "answers.month.1",
-    "answers.month.2",
-    "answers.month.3",
-    "answers.month.4",
-    "answers.month.5",
-    "answers.month.6",
-    "answers.month.7",
-    "answers.month.8",
-    "answers.month.9",
-    "answers.month.10",
-    "answers.month.11",
-    "answers.month.12",
-)
 _UNIT_KEYS = {
     "sleep": "answers.unit.nights",
     "bedtime": "answers.unit.nights",
@@ -211,7 +197,7 @@ def period_label(period: str) -> str:
     if period in PERIODS:
         return t(_PERIOD_KEYS[period])
     first, _ = _month_bounds(period)
-    return t("answers.period.month", month=t(_MONTH_KEYS[first.month - 1]), year=first.year)
+    return t("answers.period.month", month=t(i18n.MONTH_KEYS[first.month - 1]), year=first.year)
 
 
 def _clock(minutes: float) -> str:
@@ -228,12 +214,6 @@ def _wake_minutes(day) -> int:
     """A wake time as minutes after midnight; it is after midnight, but can be 12:30."""
     hours, minutes = map(int, day.sleep_end.split(":"))
     return hours * 60 + minutes
-
-
-def _date(day: date) -> str:
-    if day.day == 1:
-        return t("answers.date.first", month=t(_MONTH_KEYS[day.month - 1]), year=day.year)
-    return t("answers.date", day=day.day, month=t(_MONTH_KEYS[day.month - 1]), year=day.year)
 
 
 def _item(level: str, text: str, source: str | None = None) -> dict:
@@ -346,8 +326,8 @@ def _coverage(metric: str, first: date, last: date, count: int) -> str:
     """The dates an answer covers and how many nights, days or sessions were used."""
     unit = t(_UNIT_KEYS[metric], n=count)
     if first == last:
-        return t("answers.coverage.day", date=_date(first), count=count, unit=unit)
-    return t("answers.coverage.range", first=_date(first), last=_date(last), count=count, unit=unit)
+        return t("answers.coverage.day", date=i18n.day_text(first), count=count, unit=unit)
+    return t("answers.coverage.range", first=i18n.day_text(first), last=i18n.day_text(last), count=count, unit=unit)
 
 
 def _worn_note(metric: str, left: int) -> list[dict]:
@@ -418,7 +398,7 @@ def _extreme(metric: str, measure: str, chosen: list[_Entry], coverage: str, lef
         word = t(_EXTREME_WORDS[metric][0 if measure == "highest" else 1])
     else:
         word = t("answers.word.highest" if measure == "highest" else "answers.word.lowest")
-    dates = ", ".join(_date(e.day) + (f" ({e.sport})" if e.sport else "") for e in ties)
+    dates = ", ".join(i18n.day_text(e.day) + (f" ({e.sport})" if e.sport else "") for e in ties)
     text = t(
         "answers.extreme",
         metric=t(_METRIC_KEYS[metric]),
@@ -545,9 +525,11 @@ def _list(metric: str, chosen: list[_Entry], left_worn: int) -> list[dict]:
     for e in ordered[:_LIST_MAX]:
         if metric in _SESSION_METRICS:
             value = trends._hours(e.duration / 60) if metric == "sessions" else _format_value(metric, e.value)
-            items.append(_item("info", t("answers.list.session", date=_date(e.day), sport=e.sport, value=value)))
+            items.append(
+                _item("info", t("answers.list.session", date=i18n.day_text(e.day), sport=e.sport, value=value))
+            )
         else:
-            text = t("answers.list.day", date=_date(e.day), value=_format_value(metric, e.value))
+            text = t("answers.list.day", date=i18n.day_text(e.day), value=_format_value(metric, e.value))
             items.append(_item("info", text))
     left = len(ordered) - _LIST_MAX
     if left > 0:

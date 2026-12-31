@@ -370,8 +370,12 @@ class Day:
     awake_minutes: int | None = None
     night_hr: int | None = None
     night_hrv: int | None = None
+    night_breathing: float | None = None  # breaths a minute
+    night_balance: float | None = None  # computed by the watch: 0 is usual, below is less recovered
 
 
+BREATH = (1500, 15000)  # milliseconds between two breaths: 40 to 4 breaths a minute
+MAX_BALANCE = 15.71  # the limit that Polar documents; the watch seems to stop at 10
 STAGES = {-2: "awake_minutes", -3: "rem_minutes", -5: "light_minutes", -6: "deep_minutes"}
 
 
@@ -773,6 +777,12 @@ def days(root: Path) -> list[Day]:
             day.night_hr = round(60000 / night.int(8))
         if (night.int(9) or 0) > 0:
             day.night_hrv = night.int(9)
+        if BREATH[0] <= (night.int(10) or 0) <= BREATH[1]:
+            day.night_breathing = round(60000 / night.int(10), 1)
+        balance = night.float(3)
+        # The watch writes -100 when it has too few recent nights to compare with.
+        if balance is not None and abs(balance) <= MAX_BALANCE:
+            day.night_balance = round(balance, 1)
         out.append(day)
     # Devices without SLEEPRES write activity classes instead; SLEEPRES wins when it holds a night.
     nights = _nights(files)

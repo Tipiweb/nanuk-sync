@@ -7,7 +7,9 @@ bear in Inuktitut.
 
 - copy training sessions, sleep, activity and recovery data from the watch
 - see them in a small web app that runs on your computer, or in the terminal
-- follow your sleep, night heart rate and its variability, activity, heart rate zones and records over weeks or months
+- open on a home page of widgets that you arrange, with a plain sentence about your last night compared with your own past
+- follow your sleep, night heart rate and its variability, breathing at night, activity, heart rate zones and records over
+  weeks or months
 - sum up a calendar week or month next to the previous one, in the terminal or on a printable page
 - get advice on sleep, recovery and activity that [explains its rules and sources](docs/advice.md)
 - see your heart rate over a whole day, from what the watch [measures by itself](docs/heart.md)

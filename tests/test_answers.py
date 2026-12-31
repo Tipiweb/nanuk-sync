@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
         self.dir = Path(directory.name)
         i18n.use("en")
         # The expected sentences below hold ISO dates; DateTest checks the readable ones.
-        self.enterContext(mock.patch.object(answers, "_date", date.isoformat))
+        self.enterContext(mock.patch.object(i18n, "day_text", date.isoformat))
 
     def calculate(self, metric, measure, period, days=(), sessions=(), today=TODAY):
         with (
@@ -317,10 +317,10 @@ class DateTest(unittest.TestCase):
     def test_dates_are_readable(self):
         self.addCleanup(i18n.use, i18n.language())
         i18n.use("fr")
-        self.assertEqual(answers._date(date(2026, 8, 3)), "3 août 2026")
-        self.assertEqual(answers._date(date(2026, 8, 1)), "1er août 2026")
+        self.assertEqual(i18n.day_text(date(2026, 8, 3)), "3 août 2026")
+        self.assertEqual(i18n.day_text(date(2026, 8, 1)), "1er août 2026")
         i18n.use("en")
-        self.assertEqual(answers._date(date(2026, 8, 3)), "3 August 2026")
+        self.assertEqual(i18n.day_text(date(2026, 8, 3)), "3 August 2026")
 
 
 class ExtremeTest(Base):

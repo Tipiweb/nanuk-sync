@@ -167,7 +167,14 @@ def watch_files(rng, today):
         variability = round(rng.gauss(62 - 5 * math.sin(ago / 30) - 3 * tired, 5))
         if ago < 30:
             files[f"{folder}/NR/AUTOS.BPB"] = heart(rng, day, 60000 / beat)
-        files[f"{folder}/NR/NR.BPB"] = wire.serialize([wire.uint(8, beat), wire.uint(9, variability)])
+        files[f"{folder}/NR/NR.BPB"] = wire.serialize(
+            [
+                wire.float32(3, max(-10, min(10, rng.gauss(1 - 1.2 * tired, 4)))),
+                wire.uint(8, beat),
+                wire.uint(9, variability),
+                wire.uint(10, round(60000 / rng.gauss(13.5 + tired / 8, 0.3))),
+            ]
+        )
     plan = (
         (1, 1, 42, 10.8, 152),
         (4, 11, 95, 4.6, 118),

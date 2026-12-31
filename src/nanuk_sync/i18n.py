@@ -13,10 +13,26 @@ import re
 import sys
 from collections.abc import Iterable
 from contextvars import ContextVar
+from datetime import date
 from functools import cache
 from importlib.resources import files
 
 DEFAULT = "en"
+
+MONTH_KEYS = (
+    "answers.month.1",
+    "answers.month.2",
+    "answers.month.3",
+    "answers.month.4",
+    "answers.month.5",
+    "answers.month.6",
+    "answers.month.7",
+    "answers.month.8",
+    "answers.month.9",
+    "answers.month.10",
+    "answers.month.11",
+    "answers.month.12",
+)
 
 # Languages whose plural rule differs from English (singular for 1 only).
 # The web app gets its rules from the browser.
@@ -88,3 +104,11 @@ def t(key: str, /, **values) -> str:
         rule = PLURALS.get(code, lambda n: "one" if n == 1 else "other")
         text = text.get(rule(values["n"]), text["other"])
     return re.sub(r"\{(\w+)\}", lambda m: str(values[m[1]]), text)
+
+
+def day_text(day: date) -> str:
+    """A date in a sentence: the day, the name of the month and the year."""
+    month = t(MONTH_KEYS[day.month - 1])
+    if day.day == 1:
+        return t("answers.date.first", month=month, year=day.year)
+    return t("answers.date", day=day.day, month=month, year=day.year)

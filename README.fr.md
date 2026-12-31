@@ -7,8 +7,10 @@ inuktitut.
 
 - copier les séances, le sommeil, l'activité et la récupération depuis la montre
 - les consulter dans une petite application web qui tourne sur votre ordinateur, ou dans le terminal
-- suivre sur des semaines ou des mois le sommeil, la fréquence et la variabilité cardiaques la nuit, l'activité et les
-  zones cardiaques
+- s'ouvrir sur un accueil en widgets que vous arrangez, avec une phrase simple sur votre dernière nuit, comparée à votre
+  propre passé
+- suivre sur des semaines ou des mois le sommeil, la fréquence et la variabilité cardiaques la nuit, la respiration la
+  nuit, l'activité et les zones cardiaques
 - résumer une semaine ou un mois calendaire à côté du précédent, dans le terminal ou sur une page imprimable
 - recevoir des conseils sur le sommeil, la récupération et l'activité, avec
   [leurs règles et leurs sources](docs/advice.md) (en anglais)

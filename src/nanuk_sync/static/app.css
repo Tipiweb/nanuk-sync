@@ -127,6 +127,36 @@ summary { cursor: pointer; color: var(--muted); }
 .ask-received { margin-top: 16px; }
 .ask-result { margin-top: 16px; }
 
+/* The home page: a header line, the sentences, then a grid of widgets. */
+.home-header { margin-bottom: 16px; }
+.home-header p { margin: 0; }
+.widget-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px; margin-bottom: 16px;
+}
+.sentences p { margin: 0; }
+.widget-grid:empty { display: none; }
+.widget { position: relative; margin-bottom: 0; display: flex; flex-direction: column; }
+.widget-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.widget-link {
+  border: 0; padding: 0; background: none; color: var(--muted);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.widget-link::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.widget-link:hover { color: var(--ink); }
+.widget-value { margin: 0; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.widget-chart { margin: 8px 0; flex: 1; min-height: 48px; }
+.widget-chart svg { max-height: 72px; }
+.widget-note { margin: 0; font-size: 12px; line-height: 1.4; }
+.widget .actions { position: relative; z-index: 1; margin-top: 8px; }
+.home-customize { margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.home-customize-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--grid); }
+.home-customize-row label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; font-size: 14px; }
+.home-customize-row button { padding: 2px 10px; font-size: 14px; }
+@media (max-width: 480px) {
+  .widget-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* The report on paper: light, without the controls, on one or two A4 pages.
    The variables are overridden with their light values, so that the chart fills
    (.f0-.f3, .z1-.z5), the lines and the SVG text stay readable on paper even

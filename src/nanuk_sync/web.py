@@ -33,6 +33,7 @@ from . import (
     data,
     encryption,
     heart,
+    home,
     i18n,
     report,
     scale,
@@ -308,6 +309,10 @@ class App:
     def overview(self, serial: str) -> dict:
         return trends.overview(data.device_dir(self.root, serial), i18n.language())
 
+    def home(self, serial: str) -> dict:
+        """The home page; no lock: it only reads the copied files."""
+        return home.home(data.device_dir(self.root, serial), date.today(), i18n.language())
+
     def _ask_months(self, serial: str) -> list[str]:
         """The months that hold data on this device: the only months the model may name."""
         root = data.device_dir(self.root, serial)
@@ -552,6 +557,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.history, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/overview", path):
             self._run(self.app.overview, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/home", path):
+            self._run(self.app.home, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/ask", path):
             self._run(self.app.ask_menu, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/report", path):

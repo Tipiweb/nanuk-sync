@@ -82,7 +82,7 @@ class LanguageTest(Base):
     def test_texts_match_the_code(self):
         source = Path(nanuk_sync.__file__).parent
         code = "".join(p.read_text() for p in [*source.glob("*.py"), source / "static/app.js"])
-        used = set(re.findall(r"""["'`]((?:error|cli|web|answers)\.[\w.]+)["'`]""", code))
+        used = set(re.findall(r"""["'`]((?:error|cli|web|answers|home)\.[\w.]+)["'`]""", code))
         used |= {f"cli.help.{name}" for name in re.findall(r'command\("(\w+)"', code)}
         script = (source / "static/app.js").read_text()
         used |= {f"web.{tab}" for tab in re.findall(r"(\w+): show[A-Z]", script)}
@@ -605,7 +605,7 @@ class TrendsTest(Base):
             with self.subTest(hr=hr, hrv=hrv):
                 week = [self.night(ago, hr=hr, hrv=hrv) for ago in range(7)]
                 self.assertEqual(self.level(week + before, "recovery"), level)
-        self.assertIn("5 of the 14", self.advice(week + before[:5])["recovery"][1])
+        self.assertIn("5 (14 needed)", self.advice(week + before[:5])["recovery"][1])
 
     def test_activity_advice(self):
         def week(count, **values):

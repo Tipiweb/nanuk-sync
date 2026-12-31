@@ -4,7 +4,13 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
-- Body weight from a paired Polar Balance scale (Linux): `nanuk weight` and the *Overview* tab keep the weigh-ins of
+- A home page in the web app, in place of *Overview*: widgets for the last night, the heart rate, its variability and the
+  breathing at night, the nervous balance, activity, weight, the last session and the week. Each opens its detail, and
+  *Customize* hides or moves them. One or two sentences compare the last night with your own past, without a score
+  ([docs/advice.md](docs/advice.md))
+- The breathing rate at night and the nervous balance that the watch computes, on the home page and in the *Sleep* tab.
+  Seen on a Grit X Pro; the watch leaves the balance out when it has too few recent nights
+- Body weight from a paired Polar Balance scale (Linux): `nanuk weight` and the *Home* tab keep the weigh-ins of
   each device, one small file per weigh-in, in kilograms. The scale sends one weight, keeps no history and does not
   know who is on it, so a weigh-in belongs to the device it was started from ([docs/weight.md](docs/weight.md)).
   Tested with one Polar Balance (firmware 1.00)

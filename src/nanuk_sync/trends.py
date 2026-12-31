@@ -18,7 +18,7 @@ from statistics import fmean, quantiles, stdev
 
 from . import data
 from .data import Day
-from .i18n import number, t
+from .i18n import day_text, number, t
 
 RECENT = 7  # days in a recent average
 MIN_RECENT = 3  # values needed for one
@@ -235,12 +235,12 @@ def _unusual_item_text(item: dict) -> str:
     return t(
         "web.unusual.item",
         metric=label,
-        date=item["date"],
+        date=day_text(date.fromisoformat(item["date"])),
         value=_unusual_value(name, item["value"]),
         direction=direction,
         usual=_unusual_value(name, item["usual"]),
         count=item["count"],
-        since=item["since"],
+        since=day_text(date.fromisoformat(item["since"])),
     )
 
 
@@ -261,7 +261,9 @@ def unusual_view(days: list[Day]) -> dict:
         }
         for entry in found["few"]
     ]
-    none = t("web.unusual.none", end=found["end"]) if found["judged"] and not items else None
+    none = (
+        t("web.unusual.none", end=day_text(date.fromisoformat(found["end"]))) if found["judged"] and not items else None
+    )
     return {
         **found,
         "items": items,

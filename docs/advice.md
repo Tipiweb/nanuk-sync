@@ -70,6 +70,31 @@ least 3 recent and 14 earlier nights, and offers recovery suggestions. This comp
 own last 60 counted values over up to 365 days, and only reports the direction, the median, the number of values and their
 first date.
 
+## The home page sentences
+
+The first tab is a home page (`GET /api/SERIAL/home`, computed by home.py): the last night, the heart
+rate and its variability at night, the activity, the weight, the last session and the week, under one or
+two plain sentences. A sentence compares the last night with the person's own past, never with a score,
+and more or less is never called good or bad.
+
+- **The past of a value** is the last 60 values of the same measurement strictly before its date, at most
+  365 days old, never the value itself. The band is the 10th and 90th percentiles of that past (the band
+  that holds 8 of 10 past nights, `method="inclusive"` as for the unusual values), and the usual value is
+  its median. Under 14 past nights there is no band and no usual value: the sentence says how many more
+  nights are needed.
+- **The sleep sentence comes first, then the heart at night.** Each gives the value and says whether the
+  night is within the band or longer/shorter, lower/higher than usual, with the usual value. A value
+  outside the band is only called longer, shorter, lower or higher when it also differs from the median
+  by at least 30 minutes (sleep) or 3 bpm (heart rate); these gaps are our choice, not published limits.
+- **Each sentence follows the latest night that has its own measurement**: the last night with sleep for
+  the first, the last night with a heart rate for the second, which may be an earlier night and is then
+  dated. When that night is today's, the sentence names it (« cette nuit »); otherwise it gives the date,
+  written as the answers write them (day, month name, year).
+- **The last data** is the last day with a measurement of a day, a night or a session; a weigh-in comes
+  from the scale and does not count. **When it is 3 days old or more**, a first sentence gives its date
+  and invites to synchronize, and one dated sentence follows, about sleep when there is a night with sleep:
+  there are never more than two. When nothing was copied at all, the sentence says so and invites to sync.
+
 ## Left out on purpose
 
 - **Advice on sleep stages.** From the wrist, stages are
@@ -77,6 +102,10 @@ first date.
   warning.
 - **The ratio of recent to long-term training load** as an injury warning: its
   [basis has been refuted](https://iris.univr.it/retrieve/e34cfb98-e922-4c2f-aab5-18583ab7e31b/Impellizzeri_What%20Role%20Do%20Chronic%20Workloads%20Play_SportMed_2021.pdf).
+- **A stress score during the day.** By itself the watch keeps a heart rate, not the time between beats, so that climbing
+  stairs would look like stress. In a [study of 781 students](https://doi.org/10.1037/abn0001013), the stress score of a
+  watch had only a weak link with the stress they reported. The night value *Nervous balance* comes from the watch and is
+  shown in the Sleep tab with its other possible causes.
 - **A single score of the day.** It hides what it is made of.
 
 ## Limits

@@ -16,6 +16,7 @@ function t(key, values = {}) {
 const $ = id => document.getElementById(id);
 const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString(lang, { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const bare = name => name.replace(/ \(.*/, ""); // without its unit
+const signed1 = v => v > 0 ? `+${number(v, 1)}` : number(v, 1);
 const pad = n => String(n).padStart(2, "0");
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600); return (h ? h + ":" + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + pad(s % 60); };
 const hours = m => m == null ? "–" : `${Math.floor(m / 60)} h ${pad(m % 60)}`;
@@ -23,6 +24,7 @@ const hours = m => m == null ? "–" : `${Math.floor(m / 60)} h ${pad(m % 60)}`;
 const wall = iso => new Date(iso.slice(0, 19) + "Z");
 const day = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", timeZone: "UTC" });
 const fullDay = iso => new Date(iso.slice(0, 10) + "T00:00Z").toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const longDay = iso => new Date(iso + "T00:00Z").toLocaleDateString(lang, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const hhmm = m => { const r = ((Math.round(m) % 1440) + 1440) % 1440; return `${pad(Math.floor(r / 60))}:${pad(r % 60)}`; };
 const time = iso => wall(iso).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 function gap(s) {
@@ -385,6 +387,13 @@ function table(parent, columns, items) {
 
 const EMPTY = { sessions: [], days: [] };
 let devices = [], serial = null, history = EMPTY, current = "overview", request = 0, busy = false;
+let weightOpen = false; // the weight view is open inside the Home tab
+const HOME_TITLES = {
+  night: "web.home_night", night_hr: "web.home_night_hr", night_hrv: "web.home_night_hrv", breathing: "web.breathing",
+  balance: "web.balance", activity: "web.home_activity", weight: "web.home_weight",
+  session: "web.home_session", week: "web.home_week",
+};
+const HOME_WIDGETS = Object.keys(HOME_TITLES);
 
 function tile(parent, name, value, note) {
   const box = add(parent, "div");
@@ -400,10 +409,11 @@ function weighButton(card, state) {
   const row = add(card, "div", { className: "row actions" });
   const button = add(row, "button", { className: "primary", textContent: t("web.weight_weigh") });
   const note = add(row, "p", { className: "muted", role: "status" });
-  const mine = request, asked = serial;
+  const mine = request, asked = serial, tab = current;
   let cancel = null, cancelled = false;
-  const here = () => mine === request && serial === asked && current === "overview";
+  const here = () => mine === request && serial === asked && current === tab && row.isConnected;
   const show = s => {
+    state.running = s.running; // "Customize" draws this button again from the same state
     button.hidden = s.running;
     note.textContent = s.running ? t("web.weight_step") : "";
     if (s.running && !cancel) cancel = add(row, "button", { textContent: t("web.weight_cancel"), onclick: () => stop() });
@@ -486,26 +496,352 @@ function weightCard(view, found) {
   ], found.weights.slice(-10).toReversed());
 }
 
-async function showOverview(view) {
-  const mine = request;
-  const [found, kept] = await Promise.all([api(`${base()}/overview`), api(`${base()}/weight`)]);
-  if (mine !== request) return;
-  if (!history.sessions.length && !history.days.length) {
-    weightCard(view, kept);
-    return empty(view, "web.empty");
+// -- home page widgets ------------------------------------------------------
+
+// The order and the hidden widgets of the home page, kept in localStorage.
+// A damaged or old value must not break the page: unknown names are ignored,
+// and a widget that does not know it yet is added at the end.
+function loadHomePrefs() {
+  const fallback = { order: [...HOME_WIDGETS], hidden: [] };
+  let raw;
+  try { raw = JSON.parse(localStorage.getItem("home") ?? "null"); } catch { return fallback; }
+  if (!raw || typeof raw !== "object") return fallback;
+  const order = Array.isArray(raw.order) ? raw.order.filter(n => HOME_WIDGETS.includes(n)) : [];
+  for (const name of HOME_WIDGETS) if (!order.includes(name)) order.push(name);
+  const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter(n => HOME_WIDGETS.includes(n)) : [];
+  return { order, hidden };
+}
+function saveHomePrefs(prefs) {
+  try { localStorage.setItem("home", JSON.stringify(prefs)); } catch { /* private mode: the page still works */ }
+}
+
+// One widget: a small title that holds a real button stretched over the card,
+// one large value, a small drawing, one line of note. The button opens the detail.
+function widgetCard(grid, name, value, note, onopen, hasChart = true) {
+  const card = add(grid, "section", { className: "card widget" });
+  const title = add(card, "h3", { className: "widget-title" });
+  add(title, "button", { className: "widget-link", textContent: t(HOME_TITLES[name]), onclick: onopen });
+  add(card, "p", { className: "widget-value", textContent: value });
+  const chart = hasChart ? add(card, "div", { className: "widget-chart" }) : null;
+  if (note) add(card, "p", { className: "widget-note muted", textContent: note });
+  return { card, chart };
+}
+
+// The width of a drawing on screen: its box has no padding, unlike a card.
+const widgetWidth = box => Math.max(120, box.clientWidth);
+
+// The phases of the last night as thin blocks on 4 levels, or one bar with
+// interruptions when the device does not know the stages.
+function nightWidgetSvg(box, night, label) {
+  const W = widgetWidth(box), H = 56;
+  const lanes = night.stages === false
+    ? [["asleep", "f1"], ["awake", "f0"]]
+    : [["awake", "f0"], ["rem", "f3"], ["light", "f2"], ["deep", "f1"]];
+  const row = H / lanes.length;
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  const x = s => s / night.seconds * W;
+  night.phases.forEach((p, i) => {
+    const end = night.phases[i + 1]?.at ?? night.seconds;
+    const lane = lanes.findIndex(([stage]) => stage === p.stage);
+    if (end <= p.at || lane < 0) return;
+    svg(root, "rect", {
+      x: x(p.at).toFixed(1), y: (row * lane + 2).toFixed(1),
+      width: Math.max(1, x(end) - x(p.at) - 0.5).toFixed(1), height: (row - 4).toFixed(1),
+      rx: 1, class: lanes[lane][1],
+    });
+  });
+}
+
+// A line over 14 days, the band that holds 8 of 10 past nights behind it,
+// a dot on the last value, and a break where a day is missing.
+function metricWidgetSvg(box, metric, label) {
+  const W = widgetWidth(box), H = 56, pad = 4;
+  const values = metric.series.map(s => s.value);
+  const known = values.filter(v => v != null);
+  if (!known.length) return;
+  const seen = [...known, metric.low, metric.high].filter(v => v != null);
+  const lo = Math.min(...seen), hi = Math.max(...seen);
+  const x = i => pad + i / (values.length - 1 || 1) * (W - 2 * pad);
+  const y = v => H - pad - (v - lo) / (hi - lo || 1) * (H - 2 * pad);
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  if (metric.low != null && metric.high != null)
+    svg(root, "rect", {
+      x: pad, y: y(metric.high).toFixed(1), width: W - 2 * pad,
+      height: Math.max(1, y(metric.low) - y(metric.high)).toFixed(1), class: "range",
+    });
+  let d = "", pen = false;
+  values.forEach((v, i) => {
+    if (v == null) { pen = false; return; }
+    d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    pen = true;
+  });
+  svg(root, "path", { d, class: "line" });
+  const last = values.at(-1);
+  if (last != null) svg(root, "circle", { cx: x(values.length - 1).toFixed(1), cy: y(last).toFixed(1), r: 4, class: "dot" });
+}
+
+// One bar a night above or below zero, the usual level of the person.
+function balanceWidgetSvg(box, balance, label) {
+  const W = widgetWidth(box), H = 56, middle = H / 2, slot = W / balance.series.length;
+  const most = Math.max(10, ...balance.series.map(s => Math.abs(s.value ?? 0)));
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  svg(root, "line", { x1: 0, x2: W, y1: middle, y2: middle, class: "baseline" });
+  balance.series.forEach(({ value }, i) => {
+    if (value == null) return;
+    const h = Math.max(2, Math.abs(value) / most * (middle - 2));
+    svg(root, "rect", {
+      x: (i * slot + 1).toFixed(1), y: (value > 0 ? middle - h : middle).toFixed(1),
+      width: (slot - 2).toFixed(1), height: h.toFixed(1), rx: 1, class: i === balance.series.length - 1 ? "f1" : "f0",
+    });
+  });
+}
+
+// Seven bars of steps, the last one (today or the last day) stronger.
+function activityWidgetSvg(box, activity, label) {
+  const W = widgetWidth(box), H = 56, pad = 2;
+  const values = activity.series.map(s => s.value ?? 0);
+  const most = Math.max(...values, 1);
+  const slot = (W - 2 * pad) / values.length;
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  values.forEach((v, i) => {
+    const h = v / most * (H - 2 * pad);
+    if (h <= 0) return;
+    svg(root, "rect", {
+      x: (pad + i * slot + 1).toFixed(1), y: (H - pad - h).toFixed(1),
+      width: Math.max(1, slot - 2).toFixed(1), height: h.toFixed(1), rx: 1,
+      class: i === values.length - 1 ? "f1" : "f0",
+    });
+  });
+}
+
+// The daily averages of the last 30 days before the last weigh-in, at their place in time.
+function weightWidgetSvg(box, weight, label) {
+  const W = widgetWidth(box), H = 56, pad = 5, points = weight.series;
+  const values = points.map(p => p.value), lo = Math.min(...values), hi = Math.max(...values);
+  const end = utc(points.at(-1).date), first = utc(points[0].date), span = end - first || 1;
+  const x = p => points.length > 1 ? pad + (utc(p.date) - first) / span * (W - 2 * pad) : W / 2;
+  const y = v => hi > lo ? H - pad - (v - lo) / (hi - lo) * (H - 2 * pad) : H / 2;
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  const d = points.map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
+  if (points.length > 1) svg(root, "path", { d, class: "line" });
+  svg(root, "circle", { cx: x(points.at(-1)).toFixed(1), cy: y(values.at(-1)).toFixed(1), r: 4, class: "dot" });
+}
+
+// The outline of the track, in a box that keeps its proportions.
+function sessionWidgetSvg(box, session, label) {
+  if (!session.track?.length) return;
+  const W = widgetWidth(box), H = 56, pad = 4;
+  const side = Math.min(W, H) - 2 * pad;
+  const ox = (W - side) / 2, oy = (H - side) / 2;
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  const d = session.track.map((p, i) =>
+    (i ? "L" : "M") + (ox + p[0] * side).toFixed(1) + " " + (oy + p[1] * side).toFixed(1)).join("");
+  svg(root, "path", { d, class: "line" });
+}
+
+// This week next to the previous one up to the same weekday: two bars of time.
+function weekWidgetSvg(box, week, label) {
+  const W = widgetWidth(box), H = 40, pad = 4;
+  const most = Math.max(week.seconds, week.before_seconds, 1);
+  const bar = (H - 3 * pad) / 2;
+  const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+  svg(root, "rect", { x: pad, y: pad, width: (week.seconds / most * (W - 2 * pad)).toFixed(1), height: bar.toFixed(1), rx: 2, class: "f1" });
+  svg(root, "rect", { x: pad, y: (2 * pad + bar).toFixed(1), width: (week.before_seconds / most * (W - 2 * pad)).toFixed(1), height: bar.toFixed(1), rx: 2, class: "f0" });
+}
+
+// The date of a value that is not from today, so that old data never looks new.
+const older = (home, date) => date === home.today ? [] : [day(date)];
+
+// Build one widget from the /home data. Nothing is added when there is no data.
+// The drawings go to `later`: their width is known only once every widget is in the grid.
+function buildWidget(grid, name, home, kept, later) {
+  if (name === "night" && home.night) {
+    const n = home.night;
+    const value = hours(n.minutes);
+    const { chart } = widgetCard(grid, name, value, [...older(home, n.date), `${n.start} – ${n.end}`].join(" · "), () => select("sleep"));
+    later.push(() => nightWidgetSvg(chart, n, `${t("web.home_night")}: ${value}, ${n.start} – ${n.end}`));
   }
-  if (found.stale) add(view, "p", { className: "notice", textContent: t("web.stale", { n: found.stale }) });
-  const shown = { sleep: ["web.sleep_average", v => hours(Math.round(v))], night_hr: ["web.night_hr", v => `${number(v)} bpm`], night_hrv: ["web.hrv", v => `${number(v)} ms`], steps: ["web.steps_average", v => number(v)], active: ["web.active_average", v => number(v)] };
-  const averages = Object.entries(shown).filter(([name]) => found.averages[name]?.recent != null);
-  if (averages.length) {
-    const card = add(view, "section", { className: "card" });
-    add(card, "h3", { textContent: t("web.averages") });
-    const tiles = add(card, "dl", { className: "tiles" });
-    for (const [name, [label, show]] of averages) {
-      const a = found.averages[name];
-      tile(tiles, bare(t(label)), show(a.recent), [a.usual != null && t("web.usual", { value: show(a.usual) }), t("web.until", { n: a.count, date: day(a.end) })].filter(Boolean).join(" · "));
+  if (name === "night_hr" && home.night_hr) {
+    const m = home.night_hr;
+    const value = `${number(m.value)} bpm`;
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
+    later.push(() => metricWidgetSvg(chart, m, `${t("web.home_night_hr")}: ${value}`));
+  }
+  if (name === "night_hrv" && home.night_hrv) {
+    const m = home.night_hrv;
+    const value = `${number(m.value)} ms`;
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
+    later.push(() => metricWidgetSvg(chart, m, `${t("web.home_night_hrv")}: ${value}`));
+  }
+  if (name === "breathing" && home.breathing) {
+    const m = home.breathing;
+    const value = t("web.per_minute", { value: number(m.value, 1) });
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
+    later.push(() => metricWidgetSvg(chart, m, `${t("web.breathing")}: ${value}`));
+  }
+  if (name === "balance" && home.balance) {
+    const b = home.balance, value = signed1(b.value);
+    const note = [...older(home, b.date), t(b.value == null ? "web.balance_none" : "web.balance_zero")].join(" · ");
+    const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
+    if (b.series.some(s => s.value != null)) later.push(() => balanceWidgetSvg(chart, b, `${t("web.balance")}: ${value}`));
+  }
+  if (name === "activity" && home.activity) {
+    const a = home.activity;
+    const value = `${number(a.steps)} ${t("web.steps").toLowerCase()}`;
+    const parts = older(home, a.date);
+    if (a.active != null) parts.push(t("web.home_active_minutes", { n: a.active }));
+    if (a.today) parts.push(t("web.home_so_far"));
+    if (a.usual != null) parts.push(t("web.usual", { value: number(a.usual) }));
+    const { chart } = widgetCard(grid, name, value, parts.join(" · "), () => select("activity"));
+    later.push(() => activityWidgetSvg(chart, a, `${t("web.home_activity")}: ${value}`));
+  }
+  if (name === "weight" && (home.weight || kept.scale)) {
+    const w = home.weight;
+    const value = w ? `${number(w.kg, 1)} kg` : "–";
+    const note = w ? fullDay(w.time) : "";
+    const { card, chart } = widgetCard(grid, name, value, note, () => open(() => showWeight($("view"))), !!w);
+    if (w?.series.length) later.push(() => weightWidgetSvg(chart, w, `${t("web.home_weight")}: ${value}`));
+    if (kept.scale) weighButton(card, kept.weighing);
+  }
+  if (name === "session" && home.session) {
+    const s = home.session;
+    const value = s.distance ? `${number(s.distance / 1000, 2)} km` : clock(s.duration);
+    const note = `${s.title}, ${fullDay(s.start)}, ${clock(s.duration)}`;
+    const target = history.sessions.find(x => x.id === s.id);
+    const { chart } = widgetCard(grid, name, value, note, () => {
+      if (target) { mark("sessions"); open(() => showSession($("view"), target)); }
+      else select("sessions");
+    }, !!s.track?.length);
+    if (chart) later.push(() => sessionWidgetSvg(chart, s, `${t("web.home_session")}: ${value}`));
+  }
+  if (name === "week" && home.session) {
+    const w = home.week;
+    const value = t("web.sessions_count", { n: w.sessions }), spent = seconds => hours(Math.round(seconds / 60));
+    const before = t("web.home_week_before", {
+      sessions: t("web.sessions_count", { n: w.before_sessions }),
+      time: spent(w.before_seconds),
+    });
+    const note = `${spent(w.seconds)} · ${before}`;
+    const { chart } = widgetCard(grid, name, value, note, () => select("report"));
+    later.push(() => weekWidgetSvg(chart, w, `${t("web.home_week")}: ${value}, ${spent(w.seconds)}`));
+  }
+}
+
+function renderWidgets(grid, home, kept) {
+  grid.replaceChildren();
+  const prefs = loadHomePrefs(), later = [];
+  for (const name of prefs.order) if (!prefs.hidden.includes(name)) buildWidget(grid, name, home, kept, later);
+  later.forEach(draw => draw());
+}
+
+// The "Customize" panel: one row per widget, with a checkbox and up/down buttons.
+// Moving keeps the keyboard focus on the button that was used.
+function renderCustomizePanel(panel, grid, home, kept, onDone) {
+  panel.replaceChildren();
+  const prefs = loadHomePrefs();
+  for (const name of prefs.order) {
+    const row = add(panel, "div", { className: "home-customize-row" });
+    const label = add(row, "label");
+    const box = add(label, "input", { type: "checkbox", checked: !prefs.hidden.includes(name) });
+    add(label, "span", { textContent: t(HOME_TITLES[name]) });
+    box.onchange = () => {
+      const p = loadHomePrefs();
+      p.hidden = box.checked ? p.hidden.filter(n => n !== name) : [...p.hidden, name];
+      saveHomePrefs(p);
+      renderWidgets(grid, home, kept);
+    };
+    for (const [dir, key, arrow] of [[-1, "web.home_up", "↑"], [1, "web.home_down", "↓"]]) {
+      const btn = add(row, "button", { type: "button", textContent: arrow });
+      btn.setAttribute("aria-label", `${t(key)}: ${t(HOME_TITLES[name])}`);
+      btn.dataset.widget = name;
+      btn.dataset.dir = String(dir);
+      btn.disabled = dir < 0 ? prefs.order.indexOf(name) === 0 : prefs.order.indexOf(name) === prefs.order.length - 1;
+      btn.onclick = () => {
+        const p = loadHomePrefs();
+        const i = p.order.indexOf(name), j = i + dir;
+        if (j < 0 || j >= p.order.length) return;
+        [p.order[i], p.order[j]] = [p.order[j], p.order[i]];
+        saveHomePrefs(p);
+        renderWidgets(grid, home, kept);
+        renderCustomizePanel(panel, grid, home, kept, onDone);
+        // At either end the button is disabled and cannot hold the focus: use the other one.
+        const pair = d => panel.querySelector(`button[data-widget="${name}"][data-dir="${d}"]`);
+        (pair(dir).disabled ? pair(-dir) : pair(dir)).focus();
+      };
     }
   }
+  const actions = add(panel, "div", { className: "row actions" });
+  add(actions, "button", { className: "primary", textContent: t("web.home_done"), onclick: onDone });
+  add(actions, "button", {
+    textContent: t("web.home_reset"),
+    onclick: () => {
+      try { localStorage.removeItem("home"); } catch { /* ignore */ }
+      renderWidgets(grid, home, kept);
+      renderCustomizePanel(panel, grid, home, kept, onDone);
+      panel.querySelector(".actions button:last-child").focus();
+    },
+  });
+}
+
+// The weight view: the weight card of the whole app, with a way back to the home page.
+async function showWeight(view) {
+  weightOpen = true;
+  const mine = request;
+  let kept;
+  try { kept = await api(`${base()}/weight`); } catch (e) { return say(e.message, true); }
+  if (mine !== request) return;
+  const top = add(view, "div", { className: "row" });
+  add(top, "button", {
+    textContent: t("web.home_back"),
+    onclick: () => { weightOpen = false; select("overview"); },
+  });
+  weightCard(view, kept);
+}
+
+async function showOverview(view) {
+  const mine = request;
+  const [found, kept, home] = await Promise.all([
+    api(`${base()}/overview`), api(`${base()}/weight`), api(`${base()}/home`),
+  ]);
+  if (mine !== request) return;
+
+  // The header line: today's date in full, the last data when it is older,
+  // and the "Customize" button at the right.
+  const header = add(view, "div", { className: "row spread home-header" });
+  const dateLine = add(header, "p", { className: "muted", textContent: longDay(home.today) });
+  if (home.last && home.last < home.today)
+    dateLine.textContent += " · " + t("web.home_last_data", { date: fullDay(home.last) });
+  const customizeButton = add(header, "button", { textContent: t("web.home_customize") });
+
+  // The panel that "Customize" opens, between the header and the sentences.
+  const panel = add(view, "div", { className: "home-customize", hidden: true });
+
+  // One or two plain sentences about the last night, in the language of the request.
+  if (home.sentences?.length) {
+    const card = add(view, "section", { className: "card sentences" });
+    for (const sentence of home.sentences) add(card, "p", { textContent: sentence });
+  }
+
+  // The grid of widgets, in the order and with the hidden ones of the person.
+  const grid = add(view, "div", { className: "widget-grid" });
+  renderWidgets(grid, home, kept);
+
+  const closePanel = () => {
+    panel.hidden = true;
+    customizeButton.hidden = false;
+    customizeButton.focus();
+  };
+  customizeButton.onclick = () => {
+    customizeButton.hidden = true;
+    panel.hidden = false;
+    renderCustomizePanel(panel, grid, home, kept, closePanel);
+    panel.querySelector("input").focus();
+  };
+
+  // The existing cards, after the widgets.
   if (found.advice.length) {
     const card = add(view, "section", { className: "card" });
     add(card, "h3", { textContent: t("web.advice") });
@@ -531,7 +867,17 @@ async function showOverview(view) {
     for (const text of messages) add(add(list, "li"), "p", { textContent: text });
     add(card, "p", { className: "muted small", textContent: unusual.note });
   }
-  weightCard(view, kept);
+  const shown = { sleep: ["web.sleep_average", v => hours(Math.round(v))], night_hr: ["web.night_hr", v => `${number(v)} bpm`], night_hrv: ["web.hrv", v => `${number(v)} ms`], steps: ["web.steps_average", v => number(v)], active: ["web.active_average", v => number(v)] };
+  const averages = Object.entries(shown).filter(([name]) => found.averages[name]?.recent != null);
+  if (averages.length) {
+    const card = add(view, "section", { className: "card" });
+    add(card, "h3", { textContent: t("web.averages") });
+    const tiles = add(card, "dl", { className: "tiles" });
+    for (const [name, [label, show]] of averages) {
+      const a = found.averages[name];
+      tile(tiles, bare(t(label)), show(a.recent), [a.usual != null && t("web.usual", { value: show(a.usual) }), t("web.until", { n: a.count, date: day(a.end) })].filter(Boolean).join(" · "));
+    }
+  }
   const { sports, days } = found.records;
   if (!Object.keys(sports).length && !Object.keys(days).length) return;
   const card = add(view, "section", { className: "card" });
@@ -580,6 +926,8 @@ function showSleep(view) {
     tile(tiles, t("web.efficiency"), `${number(100 * d.sleep_minutes / (d.sleep_minutes + d.awake_minutes || 1))} %`);
     tile(tiles, t("web.night_hr"), d.night_hr == null ? "–" : `${number(d.night_hr)} bpm`);
     tile(tiles, bare(t("web.hrv")), d.night_hrv == null ? "–" : `${number(d.night_hrv)} ms`);
+    if (d.night_breathing != null) tile(tiles, t("web.breathing"), t("web.per_minute", { value: number(d.night_breathing, 1) }));
+    if (d.night_balance != null) tile(tiles, t("web.balance"), signed1(d.night_balance));
     if (night.phases.length) hypnogram(body, night, title.textContent);
   };
   list.onchange = () => pick(list.value);
@@ -599,6 +947,11 @@ function showSleep(view) {
     }
     trend(box, t("web.night_hr_chart"), nights, "night_hr", "bpm");
     trend(box, t("web.hrv_chart"), nights, "night_hrv", "ms");
+    trend(box, t("web.breathing_chart"), nights, "night_breathing", "", undefined, 1);
+    if (nights.some(d => d.night_balance != null)) {
+      trend(box, t("web.balance_chart"), nights, "night_balance", "", undefined, 1);
+      add(box, "p", { className: "muted small", textContent: t("web.balance_note") });
+    }
   });
   const details = add(view, "details", { className: "card" });
   add(details, "summary", { textContent: t("web.table") });
@@ -1245,6 +1598,7 @@ const TABS = {
 };
 function mark(tab) {
   current = tab;
+  weightOpen = false; // a tab change leaves the weight view
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
 }
 function select(tab) {
@@ -1310,6 +1664,8 @@ async function follow(state) {
 }
 async function reload() {
   history = serial ? await api(`${base()}/history`) : EMPTY;
+  // After a weigh-in or a removal, stay on the view where it was done.
+  if (weightOpen && current === "overview") return open(() => showWeight($("view")));
   await select(current);
 }
 

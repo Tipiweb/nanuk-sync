@@ -118,7 +118,7 @@ class UnusualTest(Base):
                 self.assertIn(clock, text)
                 self.assertIn(usual_clock, text)
                 self.assertIn(direction, text)
-                self.assertIn(at(14).isoformat(), text)
+                self.assertIn(i18n.day_text(at(14)), text)
 
     def test_too_little_past(self):
         found = trends.unusual(series("sleep", 420, 600, count=13))
@@ -284,7 +284,7 @@ class UnusualDisplayTest(Base):
                 self.assertIn("7 h 00", out)
                 self.assertIn(direction, out)
                 self.assertIn("14 values" if language == "en" else "14 valeurs", out)
-                self.assertIn(at(14).isoformat(), out)
+                self.assertIn(i18n.day_text(at(14)), out)
                 self.assertIn(note, out)
 
     def test_cli_keeps_the_existing_no_advice_case(self):
@@ -313,7 +313,7 @@ class UnusualDisplayTest(Base):
                 self.assertIn(direction, text)
                 self.assertIn("10 h 00", text)
                 self.assertIn("7 h 00", text)
-                self.assertIn(at(14).isoformat(), text)
+                self.assertIn(i18n.day_text(at(14)), text)
                 self.assertIn(note, unusual["note"])
 
     def test_web_card_uses_text_content_and_server_sentences(self):
