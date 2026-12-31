@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.dir = Path(directory.name)
+        self.dir = Path(directory.name).resolve()  # on a Mac, the temporary folder is behind a link
         self.enterContext(mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.dir / "state")))
         i18n.use("en")
 
