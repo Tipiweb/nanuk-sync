@@ -2115,7 +2115,8 @@ async function reload() {
   history = serial ? await api(`${base()}/history`) : EMPTY;
   // After a weigh-in or a removal, stay on the view where it was done.
   if (weightOpen && current === "overview") return open(() => showWeight($("view")));
-  await select(current);
+  // The device chosen has no routes: its tab is hidden.
+  await select($("tabs").querySelector(`[data-tab=${current}]`).hidden ? "overview" : current);
 }
 
 async function startSync() {
