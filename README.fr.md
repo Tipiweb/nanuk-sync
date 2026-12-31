@@ -22,7 +22,7 @@ inuktitut.
   option, avec une IA qui tourne sur votre ordinateur)
 - tout garder dans un seul fichier de sauvegarde vérifié
 - exporter les séances en GPX ou TCX, et les journées en CSV
-- importer un fichier GPX comme itinéraire sur les montres qui le permettent (expérimental)
+- voir les itinéraires de la montre, en ajouter un depuis un fichier GPX, les exporter ou les retirer (expérimental)
 - régler l'heure, l'alarme, le mode ne pas déranger, les unités, le poids et plus encore
 
 En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépendance.
@@ -150,7 +150,13 @@ Sur les montres qui le permettent (connu : Grit X Pro), `nanuk import-route FICH
 trace GPX comme itinéraire et demande avant d'écrire ; `nanuk routes` les liste, `nanuk export-route
 NUMÉRO -o FICHIER.gpx` en réécrit un dans un fichier, et `nanuk remove-route NUMÉRO` en retire un
 après avoir demandé. Les traces de plus de 500 points sont simplifiées, et la longueur reste celle
-de la trace d'origine. **Expérimental** : essayé une fois, sur une seule Grit X Pro. La montre affiche bien le
+de la trace d'origine.
+
+La page *Itinéraires* de l'application web fait la même chose : elle dessine chaque itinéraire avec son dénivelé et ses
+altitudes, et montre un fichier GPX avant de l'envoyer. Komoot, Visorando et la plupart des sites de randonnée savent
+exporter des fichiers GPX.
+
+**Expérimental** : essayé une fois, sur une seule Grit X Pro. La montre affiche bien le
 nouvel itinéraire, mais il n'y était pas quand nous avons regardé d'abord, seulement plus tard le même jour. Entre les
 deux, elle a refusé certaines demandes en se disant occupée, sans que nous sachions pourquoi.
 

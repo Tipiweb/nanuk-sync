@@ -16,10 +16,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fake import FakeWatch
+from fake import RouteWatch
 
 from nanuk_sync import cli, i18n, routes, wire
-from nanuk_sync.device import GET, PUT, REMOVE, Port, StatusError, Watch
+from nanuk_sync.device import Port, StatusError, Watch
 from nanuk_sync.routes import Point, Route
 
 NOW = datetime(2026, 5, 4, 12, 30, tzinfo=UTC)
@@ -62,122 +62,6 @@ def tst_route_id(raw):
                         if link.number == 1:
                             return link.value
     return None
-
-
-class RouteWatch(FakeWatch):
-    """A fake watch that keeps folders like the real one.
-
-    PUT on a path ending in / creates the folder, writing into a folder that
-    does not exist fails with status 200, an existing file is never overwritten,
-    and chosen writes or removals can be made to fail, before or after storing.
-    """
-
-    def __init__(self, files=None, folders=(), fail_writes=(), corrupt_writes=(), fail_removes=(), after_writes=()):
-        super().__init__(files)
-        self.folders = {"/"}
-        for path in self.files:
-            self._add_parents(path)
-        for path in folders:
-            self.folders.add(path)
-            self._add_parents(path)
-        self.fail_writes = set(fail_writes)
-        self.corrupt_writes = set(corrupt_writes)
-        self.fail_removes = set(fail_removes)
-        self.after_writes = set(after_writes)
-        self.writes = []
-
-    @staticmethod
-    def _parent(path):
-        return path.rstrip("/").rsplit("/", 1)[0] + "/"
-
-    def _add_parents(self, path):
-        parent = self._parent(path)
-        while parent not in self.folders:
-            self.folders.add(parent)
-            parent = self._parent(parent)
-
-    def _answer(self, message):
-        head = int.from_bytes(message[:2], "little")
-        if head & 0x8000:
-            super()._answer(message)  # the queries, as before
-            return
-        operation = {f.number: f.value for f in wire.parse(message[2 : 2 + head])}
-        command, path, content = operation[1], operation[2].decode(), message[2 + head :]
-        if command == GET:
-            if path.endswith("/"):
-                self._list(path)
-            elif path in self.files:
-                self.reads.append(path)
-                self._reply(self.files[path])
-            else:
-                self._status(103)
-        elif command == PUT:
-            self.writes.append(path)
-            if path in self.fail_writes:
-                self._status(200)
-            elif path.endswith("/"):
-                self._mkdir(path)
-            else:
-                self._write(path, content)
-        elif command == REMOVE:
-            self._remove(path)
-        else:
-            self._status(101)
-
-    def _list(self, path):
-        if path not in self.folders:
-            self._status(103)
-            return
-        children = {}
-        for name in self.folders:
-            if name != path and self._parent(name) == path:
-                children[name[len(path) :]] = 0
-        for name, data in self.files.items():
-            if self._parent(name) == path:
-                children[name[len(path) :]] = len(data)
-        entries = [wire.message(1, [wire.text(1, n), wire.uint(2, s)]) for n, s in sorted(children.items())]
-        self._reply(wire.serialize(entries))
-
-    def _mkdir(self, path):
-        if path in self.folders:
-            self._status(104)
-        elif self._parent(path) not in self.folders:
-            self._status(200)  # writing into a folder that does not exist
-        else:
-            self.folders.add(path)
-            if path in self.after_writes:
-                self._status(200)  # created, but the watch reports a failure
-            else:
-                self._reply(b"")
-
-    def _write(self, path, content):
-        if path in self.files:
-            self._status(105)  # never overwrite
-        elif self._parent(path) not in self.folders:
-            self._status(200)
-        else:
-            self.files[path] = b"corrupted" if path in self.corrupt_writes else content
-            if path in self.after_writes:
-                self._status(200)  # stored, but the watch reports a failure
-            else:
-                self._reply(b"")
-
-    def _remove(self, path):
-        if path in self.fail_removes:
-            self._status(200)
-        elif path.endswith("/"):
-            if path not in self.folders:
-                self._status(103)
-            elif any(self._parent(n) == path for n in (*self.folders, *self.files)):
-                self._status(200)  # not empty
-            else:
-                self.folders.discard(path)
-                self._reply(b"")
-        elif path in self.files:
-            del self.files[path]
-            self._reply(b"")
-        else:
-            self._status(103)
 
 
 class Base(unittest.TestCase):
@@ -273,6 +157,16 @@ class GpxTest(Base):
         self.assertEqual(routes.read_gpx(self.write(named)).name, "Track name")
         self.assertEqual(routes.read_gpx(self.write(named), "Given").name, "Given")
 
+    def test_parse_gpx_from_bytes_with_a_fallback(self):
+        bare = (
+            '<gpx version="1.1" creator="test"><trk><trkseg><trkpt lat="0.0" lon="-30.0"/>'
+            '<trkpt lat="0.0" lon="-29.999"/></trkseg></trk></gpx>'
+        )
+        self.assertEqual(routes.parse_gpx(bare.encode(), fallback="Fallback").name, "Fallback")
+        self.assertEqual(routes.parse_gpx(GPX_TRK.encode(), "Given").name, "Given")
+        with mock.patch.object(routes, "MAX_GPX", 10), self.assertRaisesRegex(routes.RouteError, "25 MB"):
+            routes.parse_gpx(b"x" * 11)
+
     def test_a_doctype_is_refused(self):
         content = """<?xml version="1.0"?>
 <!DOCTYPE gpx [ <!ENTITY xxe "expanded"> ]>
@@ -351,6 +245,86 @@ class GpxTest(Base):
         self.assertEqual(shortened, "é" * 22)  # 44 bytes, no character cut
         route = routes.read_gpx(self.write(GPX_TRK), "n" * 100)
         self.assertEqual(len(route.name.encode("utf-8")), 45)
+
+
+class ClimbTest(unittest.TestCase):
+    def points(self, *altitudes):
+        return [Point(0.0, -30.0 + i * 0.001, altitude) for i, altitude in enumerate(altitudes)]
+
+    def test_two_altitudes_are_needed(self):
+        self.assertIsNone(routes.climb([]))
+        self.assertIsNone(routes.climb(self.points(None, 100.0, None)))
+
+    def test_only_rises_over_five_metres_are_retained(self):
+        self.assertEqual(routes.climb(self.points(0, 2, 1, 3, 2, 4)), 0.0)
+        self.assertEqual(routes.climb(self.points(0, 5)), 0.0)
+        self.assertEqual(routes.climb(self.points(0, 6, 5, 11)), 12.0)
+        self.assertEqual(routes.climb(self.points(0, None, 6, None, 5, 11)), 12.0)
+
+
+class OutlineTest(unittest.TestCase):
+    def test_the_page_outline(self):
+        route = Route(
+            "Outline",
+            [Point(0.0, -30.0, 0.0), Point(0.0, -29.999, 6.0), Point(0.0, -29.998, 5.0)],
+            123,
+            number=4,
+            route_id=0x40000004,
+        )
+        self.assertEqual(
+            routes.outline(route),
+            {
+                "number": 4,
+                "route_id": 0x40000004,
+                "name": "Outline",
+                "length": 123.0,
+                "climb": 6.0,
+                "count": 3,
+                "points": [[0.0, -30.0, 0.0], [0.0, -29.999, 6.0], [0.0, -29.998, 5.0]],
+            },
+        )
+
+    def test_points_are_simplified(self):
+        points = [Point(0.0, -30.0 + i * 0.25, float(i)) for i in range(600)]
+        found = routes.outline(Route("Long", points, 1000.0))
+        self.assertEqual(found["count"], 2)
+        self.assertEqual(found["points"], [[0.0, -30.0, 0.0], [0.0, 119.75, 599.0]])
+        self.assertGreater(found["climb"], 0.0)
+
+
+class CopyTest(Base):
+    def encoded(self, name, route_id):
+        route = Route(name, [Point(0.0, -30.0), Point(0.0, -29.999)], 123.5, route_id=route_id)
+        return routes.encode_proute(route, route_id, NOW)
+
+    def write(self, root, number, content):
+        path = root / f"U/0/ROUTES/{number}/PROUTE.BPB"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_a_missing_folder_is_empty(self):
+        self.assertEqual(routes.read_copy(self.dir / "missing"), [])
+
+    def test_routes_are_sorted_and_an_unreadable_file_is_skipped(self):
+        root = self.dir / "copy"
+        self.write(root, 10, self.encoded("Ten", 0x40000010))
+        self.write(root, 2, self.encoded("Two", 0x40000002))
+        self.write(root, 1, b"\x08")
+        found = routes.read_copy(root)
+        self.assertEqual([(route.number, route.name) for route in found], [(2, "Two"), (10, "Ten")])
+
+    def test_symbolic_links_outside_the_root_are_not_followed(self):
+        root, outside = self.dir / "copy", self.dir / "outside"
+        outside.mkdir()
+        (outside / "PROUTE.BPB").write_bytes(self.encoded("Outside", 0x40000007))
+        folder = root / "U/0/ROUTES/7"
+        folder.parent.mkdir(parents=True)
+        folder.symlink_to(outside, target_is_directory=True)
+        self.assertEqual(routes.read_copy(root), [])
+        folder.unlink()
+        folder.mkdir()
+        (folder / "PROUTE.BPB").symlink_to(outside / "PROUTE.BPB")
+        self.assertEqual(routes.read_copy(root), [])
 
 
 class SimplifyTest(unittest.TestCase):

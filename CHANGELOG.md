@@ -15,6 +15,9 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
   distance, calories and weight, one sport, a day of the week, the nights after sport, yesterday and the week before. A
   question can follow the one before ("and in May?"). The figures are still all computed by Nanuk Sync, and
   `nanuk ask --sport` does it without any AI ([docs/ask.md](docs/ask.md), [docs/answers.md](docs/answers.md))
+- A *Routes* page in the web app, for the watches that support them: each route with its track, distance, climb and
+  altitudes. Drop a GPX file, look at it, name it and send it to the watch, export a route or remove it (still
+  experimental)
 - The settings are in five pages, with a menu at the left: the watch, the profile, the application, the assistant and
   the data
 - The settings of the watch are shown without the cable, as they were last copied. They unlock when it is plugged in

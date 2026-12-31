@@ -1197,6 +1197,120 @@ async function showSession(view, s) {
   }
 }
 
+// -- routes ----------------------------------------------------------------
+
+const cos = lat => Math.cos(lat * Math.PI / 180);
+/** The route seen from above, then its altitudes when the file has them. */
+function routeMap(parent, route) {
+  const lat = route.points[0]?.[0] ?? 0, first = route.points[0]?.[1] ?? 0;
+  // From the first longitude, so that a route across the 180th meridian stays in one piece.
+  const px = route.points.map(p => ((p[1] - first + 540) % 360 - 180) * cos(lat)), py = route.points.map(p => -p[0]);
+  const x0 = Math.min(...px), y0 = Math.min(...py), w = Math.max(...px) - x0, h = Math.max(...py) - y0;
+  const W = 320, H = 200, pad = 14, k = Math.min((W - 2 * pad) / (w || 1e-9), (H - 2 * pad) / (h || 1e-9));
+  const at = i => [(W - w * k) / 2 + (px[i] - x0) * k, (H - h * k) / 2 + (py[i] - y0) * k];
+  const root = svg(parent, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": route.name, class: "route-map" });
+  svg(root, "path", { d: px.map((_, i) => (i ? "L" : "M") + at(i).map(v => v.toFixed(1)).join(" ")).join(""), class: "line" });
+  const [sx, sy] = at(0), [ex, ey] = at(px.length - 1);
+  svg(root, "circle", { cx: ex, cy: ey, r: 4, class: "route-end" });
+  svg(root, "circle", { cx: sx, cy: sy, r: 5, class: "end" });
+  const heights = route.points.filter(p => p[2] != null).map(p => p[2]);
+  if (new Set(heights).size < 2) return; // unknown altitudes come back from the watch as zeros
+  const low = Math.min(...heights), high = Math.max(...heights, low + 20), P = 46;
+  const profile = svg(parent, "svg", { viewBox: `0 0 ${W} ${P}`, role: "img", "aria-label": t("web.altitude"), class: "route-profile" });
+  const line = heights.map((v, i) => `${(i / (heights.length - 1) * W).toFixed(1)} ${(P - 4 - (v - low) / (high - low) * (P - 10)).toFixed(1)}`).join("L");
+  svg(profile, "path", { d: `M0 ${P}L${line}L${W} ${P}Z`, class: "route-area" });
+  svg(profile, "path", { d: `M${line}`, class: "line" });
+}
+const routeFacts = r => [`${number(r.length / 1000, 2)} km`, r.climb && `↗ ${number(r.climb)} m`].filter(Boolean).join(" · ");
+
+async function showRoutes(view) {
+  const mine = request;
+  const found = await api(`${base()}/routes`);
+  if (mine !== request) return;
+  if (!found.supported) return empty(view, found.live || found.date ? "web.routes_none" : "web.empty");
+  if (!found.live && found.date) add(view, "p", { className: "muted small", textContent: t("web.routes_offline", { date: fullDay(found.date) }) });
+  const adding = add(view, "section", { className: "card" });
+  add(adding, "h3", { textContent: t("web.routes_add") });
+  routeDrop(adding, found.live);
+  const grid = add(view, "div", { className: "route-grid" });
+  if (!found.items.length) add(grid, "p", { className: "muted", textContent: t("web.routes_empty") });
+  for (const r of found.items) {
+    const card = add(grid, "section", { className: "card route" });
+    add(card, "h3", { textContent: r.name });
+    add(card, "p", { className: "muted small", textContent: routeFacts(r) });
+    routeMap(card, r);
+    const actions = add(card, "div", { className: "row" });
+    add(actions, "a", { className: "button", href: `/export/${encodeURIComponent(serial)}/route-${r.number}.gpx?lang=${lang}`, textContent: "GPX", download: "" });
+    if (!found.live) continue;
+    const remove = add(actions, "button", { textContent: t("web.routes_remove") });
+    remove.onclick = async () => {
+      if (!confirm(t("web.routes_confirm", { name: r.name }))) return;
+      remove.disabled = true;
+      try {
+        const done = await api(`${base()}/routes/${r.number}/remove`, { route_id: r.route_id });
+        await select("routes");
+        say(t("web.routes_removed", done));
+      } catch (e) {
+        say(e.message, true);
+        remove.disabled = false;
+      }
+    };
+  }
+}
+/** Choose or drop a GPX file, look at it, then send it. Nothing reaches the watch before the last button. */
+function routeDrop(card, live) {
+  const zone = add(card, "label", { className: "drop" });
+  icon(zone, "M12 16V5M7.5 9.5 12 5l4.5 4.5M5 16v3h14v-3");
+  add(zone, "span", { textContent: t("web.routes_drop") });
+  const file = add(zone, "input", { type: "file", accept: ".gpx,application/gpx+xml" });
+  add(zone, "span", { className: "button", textContent: t("web.routes_choose") });
+  const seen = add(card, "div");
+  const preview = async chosen => {
+    file.value = "";
+    if (!chosen) return;
+    if (!/\.gpx$/i.test(chosen.name)) return say(t("web.routes_not_gpx"), true);
+    say();
+    try {
+      const gpx = await chosen.text();
+      const route = await api(`${base()}/routes/preview`, { gpx, name: null });
+      if (!card.isConnected) return;
+      zone.hidden = true;
+      showPreview(route, gpx, chosen.name.replace(/\.gpx$/i, ""));
+    } catch (e) { say(e.message, true); }
+  };
+  const showPreview = (route, gpx, fallback) => {
+    seen.replaceChildren();
+    const split = add(seen, "div", { className: "route-preview" }), left = add(split, "div"), right = add(split, "div");
+    routeMap(left, route);
+    const label = add(right, "label", { className: "route-name" }, t("web.routes_name"));
+    const name = add(label, "input", { type: "text", maxLength: 45, value: route.name || fallback });
+    add(right, "p", { textContent: routeFacts(route) });
+    if (route.original > route.count) add(right, "p", { className: "muted small", textContent: t("web.routes_reduced", { original: number(route.original), count: number(route.count) }) });
+    add(right, "p", { className: "muted small", textContent: t("web.routes_warning") });
+    if (!live) add(right, "p", { className: "small", textContent: t("web.routes_plug") });
+    const actions = add(right, "div", { className: "row" });
+    const send = add(actions, "button", { className: "primary", textContent: t("web.routes_send"), disabled: !live });
+    add(actions, "button", { textContent: t("web.settings_undo"), onclick: () => { seen.replaceChildren(); zone.hidden = false; } });
+    send.onclick = async () => {
+      send.disabled = name.disabled = true;
+      send.textContent = t("web.routes_sending");
+      try {
+        const stored = await api(`${base()}/routes`, { gpx, name: name.value.trim() || fallback });
+        await select("routes");
+        say(t("web.routes_sent", { name: stored.name }));
+      } catch (e) {
+        say(e.message, true);
+        send.disabled = name.disabled = false;
+        send.textContent = t("web.routes_send");
+      }
+    };
+  };
+  file.onchange = () => preview(file.files[0]);
+  card.ondragover = e => { e.preventDefault(); zone.classList.add("over"); };
+  card.ondragleave = e => { if (!card.contains(e.relatedTarget)) zone.classList.remove("over"); };
+  card.ondrop = e => { e.preventDefault(); zone.classList.remove("over"); preview(e.dataTransfer.files[0]); };
+}
+
 // -- report ----------------------------------------------------------------
 
 let reportPeriod = "week", reportStart = null;
@@ -1858,7 +1972,7 @@ async function open(show) {
 }
 const TABS = {
   overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions,
-  report: showReport, settings: showSettings,
+  routes: showRoutes, report: showReport, settings: showSettings,
 };
 function mark(tab) {
   current = tab;
@@ -1911,6 +2025,8 @@ async function refresh() {
 }
 function showStatus() {
   const d = device();
+  // A band has no routes: its copy tells. Before a first copy, the page itself says so.
+  document.querySelector("#tabs [data-tab=routes]").hidden = !!d?.copied && !d.routes;
   $("watch").classList.toggle("on", !!d?.connected || wireless(d));
   $("watch").textContent = [
     devices.length < 2 && d && deviceName(d), t(d?.connected ? "web.by_cable" : wireless(d) ? "web.by_bluetooth" : "web.absent"),

@@ -392,6 +392,37 @@ summary { cursor: pointer; color: var(--muted); }
    The variables are overridden with their light values, so that the chart fills
    (.f0-.f3, .z1-.z5), the lines and the SVG text stay readable on paper even
    when the app is in dark mode. */
+/* Routes */
+.route-grid { margin-bottom: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+.route-grid .card { margin: 0; display: flex; flex-direction: column; }
+.route-grid .card p.small { margin: 2px 0 12px; }
+.route-grid .row { margin-top: auto; padding-top: 14px; }
+.route h3 { overflow-wrap: anywhere; }
+.route-map, .route-profile { display: block; width: 100%; height: auto; }
+.route-map { border-radius: 14px; background: var(--well); }
+.route-profile { margin-top: 8px; }
+.route-map .line, .route-profile .line { vector-effect: non-scaling-stroke; }
+.route-area { fill: var(--s1); opacity: .16; }
+.route-end { fill: var(--s1); }
+.drop {
+  position: relative; display: flex; align-items: center; gap: 16px; margin-top: 10px; padding: 18px 20px; cursor: pointer;
+  border: 1.5px dashed var(--axis); border-radius: 16px; color: var(--muted); transition: border-color .2s, background-color .2s;
+}
+.drop[hidden] { display: none; }
+.drop > svg { flex: none; width: 30px; height: 30px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.drop > span:not(.button) { flex: 1; }
+.drop .button { flex: none; }
+.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--well); }
+.route-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin-top: 12px; }
+.route-name { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.route-name input { width: 100%; font-size: 16px; }
+.route-preview .row { margin-top: 18px; }
+@media (max-width: 700px) {
+  .route-preview { grid-template-columns: 1fr; }
+  .drop { flex-direction: column; text-align: center; }
+}
+
 @media print {
   :root {
     color-scheme: light;

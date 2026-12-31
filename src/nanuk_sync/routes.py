@@ -36,6 +36,14 @@ class RouteError(ValueError):
     """An unusable GPX file, or a route the watch cannot take."""
 
 
+class NoRoutesError(RouteError):
+    """A device without routes at all."""
+
+
+class NoRouteError(RouteError):
+    """No route with this number."""
+
+
 @dataclass
 class Point:
     lat: float
@@ -142,11 +150,10 @@ def _elapsed(raw_points: list[tuple], coordinates: list[tuple[float, float]]) ->
     return out
 
 
-def read_gpx(path: Path, name: str | None = None) -> Route:
-    """Read a GPX file: all the points of its tracks, else of its routes."""
-    if path.stat().st_size > MAX_GPX:
+def parse_gpx(raw: bytes, name: str | None = None, fallback: str = "") -> Route:
+    """Parse a GPX file: all the points of its tracks, else of its routes."""
+    if len(raw) > MAX_GPX:
         raise RouteError(t("error.gpx_too_large"))
-    raw = path.read_bytes()
     if b"\x00" in raw:
         raise RouteError(t("error.gpx_encoding"))
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
@@ -164,7 +171,14 @@ def read_gpx(path: Path, name: str | None = None) -> Route:
     length = sum(_metres(a, b) for a, b in pairwise(coordinates))
     elapsed = _elapsed(raw_points, coordinates)
     points = [Point(p[0], p[1], p[2], e) for p, e in zip(raw_points, elapsed)]
-    return Route(clean_name(name or found or _metadata_name(root) or path.stem), points, length)
+    return Route(clean_name(name or found or _metadata_name(root) or fallback), points, length)
+
+
+def read_gpx(path: Path, name: str | None = None) -> Route:
+    """Read a GPX file: all the points of its tracks, else of its routes."""
+    if path.stat().st_size > MAX_GPX:
+        raise RouteError(t("error.gpx_too_large"))
+    return parse_gpx(path.read_bytes(), name, path.stem)
 
 
 # -- simplifying -------------------------------------------------------------
@@ -214,6 +228,36 @@ def simplify(points: list[Point], limit: int = MAX_POINTS) -> list[Point]:
         push(a, i, -negative)
         push(i, b, -negative)
     return [points[i] for i in sorted(kept)]
+
+
+def climb(points: list[Point]) -> float | None:
+    """Metres climbed, ignoring rises of at most 5 m above the last retained low."""
+    altitudes = [p.altitude for p in points if p.altitude is not None]
+    if len(altitudes) < 2:
+        return None
+    total, low = 0.0, altitudes[0]
+    for altitude in altitudes[1:]:
+        if altitude < low:
+            low = altitude
+        elif altitude - low > 5:
+            # Keeping only rises over 5 m keeps small altitude oscillations from adding up.
+            total += altitude - low
+            low = altitude
+    return total
+
+
+def outline(route: Route) -> dict:
+    """The route as the web page shows it, with at most MAX_POINTS coordinates."""
+    kept = simplify(route.points, MAX_POINTS)
+    return {
+        "number": route.number,
+        "route_id": route.route_id,
+        "name": route.name,
+        "length": float(route.length),
+        "climb": climb(kept),
+        "count": len(kept),
+        "points": [[point.lat, point.lon, point.altitude] for point in kept],
+    }
 
 
 # -- encoding and decoding ---------------------------------------------------
@@ -380,7 +424,7 @@ def _folder(watch: Watch, path: str) -> None:
     try:
         watch.listdir(path)
     except StatusError:
-        raise RouteError(t("error.no_routes")) from None
+        raise NoRoutesError(t("error.no_routes")) from None
 
 
 def _free(used: set[int]) -> int:
@@ -423,6 +467,41 @@ def _tst_route_id(raw: bytes) -> int | None:
     return None
 
 
+def copied_folder(root: Path) -> Path | None:
+    """The routes folder in a copied device directory; None for a device without routes."""
+    try:
+        folder = (root / ROUTES.lstrip("/")).resolve()
+        return folder if folder.is_relative_to(root.resolve()) and folder.is_dir() else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def read_copy(root: Path) -> list[Route]:
+    """The routes in a copied device directory, sorted by folder number.
+
+    A copy never forgets: a route removed from the watch since then is still in it.
+    """
+    folder = copied_folder(root)
+    if folder is None:
+        return []
+    base, entries = root.resolve(), list(folder.iterdir())
+    found = []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            directory = entry.resolve()
+            path = (directory / "PROUTE.BPB").resolve()
+            if not directory.is_relative_to(base) or not directory.is_dir() or not path.is_relative_to(base):
+                continue
+            route = decode_proute(path.read_bytes())
+        except (OSError, RuntimeError, wire.WireError):
+            continue  # one unreadable file must not hide the others
+        route.number = int(entry.name)
+        found.append(route)
+    return sorted(found, key=lambda r: r.number)
+
+
 def list_routes(watch: Watch) -> list[Route]:
     """The routes on the watch, sorted by folder number."""
     _folder(watch, ROUTES)
@@ -446,7 +525,7 @@ def get_route(watch: Watch, number: int) -> Route:
     try:
         raw = watch.read(f"{ROUTES}{number}/PROUTE.BPB")
     except StatusError:
-        raise RouteError(t("error.no_route", n=number)) from None
+        raise NoRouteError(t("error.no_route", n=number)) from None
     route = decode_proute(raw)
     route.number = number
     return route

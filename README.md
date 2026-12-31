@@ -19,7 +19,7 @@ bear in Inuktitut.
   AI that runs on your computer)
 - keep everything in one verified backup file
 - export sessions to GPX or TCX, and days to CSV
-- import a GPX file as a route on the watches that support it (experimental)
+- see the routes of the watch, add one from a GPX file, export or remove them (experimental)
 - set the clock, the alarm, do not disturb, units, weight and more
 
 In English and French. Written in Python (3.11+), with no dependencies.
@@ -145,6 +145,10 @@ track as a route and asks before writing; `nanuk routes` lists them, `nanuk expo
 FILE.gpx` writes one back to a file, and `nanuk remove-route NUMBER` removes one after asking.
 Tracks longer than 500 points are simplified, but the length is still the one computed on the
 original track.
+
+The *Routes* page of the web app does the same: it draws each route with its climb and altitudes, and shows a GPX file
+before it is sent. Komoot and most hiking sites can export GPX files.
+
 **Experimental**: tried once, on one Grit X Pro. The new route does show on the watch, but it was not there when we first
 looked, only later the same day. In between, the watch refused some requests as busy, for a reason we do not know.
 

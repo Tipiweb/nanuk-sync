@@ -21,9 +21,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
-from fake import FakeLoop, FakeWatch, clock, date, local, packed
+from fake import FakeLoop, RouteWatch, clock, date, local, packed
 
-from nanuk_sync import bluetooth, cli, i18n, scale, weight, window, wire
+from nanuk_sync import bluetooth, cli, i18n, routes, scale, weight, window, wire
 from nanuk_sync.device import Port, Watch
 from nanuk_sync.web import serve
 
@@ -154,9 +154,30 @@ def session(rng, start, sport, minutes, speed, heart):
     }
 
 
+def route_files(today):
+    """Two invented routes on the watch, around the same point of the ocean as the sessions."""
+    files = {}
+    shapes = (("Lighthouse loop", 0.021, 3, 60), ("Long ridge", 0.055, 5, 340))
+    for number, (name, size, waves, height) in enumerate(shapes):
+        points, length = [], 0.0
+        for i in range(161):
+            angle = 2 * math.pi * i / 160
+            radius = size * (1 + 0.25 * math.sin(waves * angle) + 0.1 * math.sin(7 * angle + number))
+            lat, lon = 45 + radius * math.sin(angle), -30 + 1.4 * radius * math.cos(angle)
+            altitude = 40 + height * (1 - math.cos(angle)) / 2 + height / 9 * math.sin(waves * angle)
+            if points:
+                length += routes._metres((points[-1].lat, points[-1].lon), (lat, lon))
+            points.append(routes.Point(lat, lon, altitude, length / 1.2))
+        route = routes.Route(name, points, length)
+        files[f"{routes.ROUTES}{number}/PROUTE.BPB"] = routes.encode_proute(route, 1000 + number, today)
+        files[f"{routes.FAV}{number}/TST.BPB"] = routes.encode_tst(name, 1000 + number)
+        files[f"{routes.FAV}{number}/ID.BPB"] = routes.encode_id(2000 + number, today)
+    return files
+
+
 def watch_files(rng, today, days=DAYS):
     """The files of the demo watch: `days` days of data ending today, and the sessions."""
-    files = {"/DEVICE.BPB": device("Demo watch")}
+    files = {"/DEVICE.BPB": device("Demo watch"), **route_files(today)}
     for ago in range(days):
         day = today - timedelta(days=ago)
         folder = f"/U/0/{day:%Y%m%d}"
@@ -199,6 +220,10 @@ def weigh(seconds, stopped=lambda: False):
     return round(random.uniform(69, 71), 1)
 
 
+class DemoWatch(RouteWatch):
+    overwrites = True
+
+
 def devices(rng, today, days=DAYS):
     """The simulated devices of the demo as ports: the watch and the band on a cable, and the wireless one.
 
@@ -212,10 +237,10 @@ def devices(rng, today, days=DAYS):
         old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, steps)
         old[f"/U/0/{day:%Y%m%d}/ACT/ASAMPL0.BPB"] = classes(rng, day, steps)
     ports = [
-        Port(FakeWatch(watch_files(rng, today, days)).path, "Demo watch", "DEMO0001"),
+        Port(DemoWatch(watch_files(rng, today, days)).path, "Demo watch", "DEMO0001"),
         Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),
     ]
-    paired = [Port(FakeWatch(watch_files(rng, today, days)).path, "Demo wireless", "DEMO0003", bluetooth=True)]
+    paired = [Port(DemoWatch(watch_files(rng, today, days)).path, "Demo wireless", "DEMO0003", bluetooth=True)]
     return ports, paired
 
 

@@ -38,6 +38,7 @@ from . import (
     home,
     i18n,
     report,
+    routes,
     running,
     scale,
     settings,
@@ -59,6 +60,7 @@ STATIC = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 UPLOAD_MAX = 2 << 30
+JSON_MAX = 65536
 # Seconds that a request waits for the end of a conversation with a device. A copy can last minutes.
 PATIENCE = 15
 COLUMNS = ("elapsed", "hr", "altitude", "speed", "lat", "lon")
@@ -123,6 +125,7 @@ class App:
                 "connected": port is not None,
                 "bluetooth": ble is not None,
                 "syncing": serial in syncing,
+                "routes": routes.copied_folder(data.device_dir(self.root, serial)) is not None,
                 "last_copy": stamp.isoformat() if stamp else None,
             }
             if port and self.lock.acquire(blocking=False):
@@ -327,6 +330,92 @@ class App:
             if value is not None
         ]
         return {"live": live, "date": copied.isoformat() if copied else None, "items": items}
+
+    def routes(self, serial: str) -> dict:
+        root = data.device_dir(self.root, serial)
+        with self._jobs_lock:
+            state = self._jobs.get(serial)
+            copying = state is not None and state["running"]
+        plugged = any(port.serial == serial for port in cli.find_ports())
+        supported = True
+        if plugged and not copying:
+            try:
+                with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
+                    found = routes.list_routes(watch)
+            except routes.NoRoutesError:
+                found, supported = [], False
+            live, copied = True, None
+        else:
+            # A copy in progress may still be writing: local reads never take the device lock.
+            found = routes.read_copy(root)
+            live, copied = False, sync.last_copy(root)
+            supported = plugged or routes.copied_folder(root) is not None
+        return {
+            "live": live,
+            "date": copied.isoformat() if copied else None,
+            "supported": supported,
+            "items": [routes.outline(route) for route in found],
+        }
+
+    @staticmethod
+    def _parse_route(body) -> routes.Route:
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"gpx", "name"}
+            or not isinstance(body["gpx"], str)
+            or (body["name"] is not None and not isinstance(body["name"], str))
+        ):
+            raise ValueError(t("error.request"))
+        try:
+            raw = body["gpx"].encode("utf-8")
+            if body["name"] is not None:
+                body["name"].encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(t("error.request")) from None
+        return routes.parse_gpx(raw, body["name"])
+
+    def preview_route(self, serial: str, body) -> dict:
+        route = self._parse_route(body)
+        return {**routes.outline(route), "original": len(route.points)}
+
+    def add_route(self, serial: str, body) -> dict:
+        route = self._parse_route(body)
+        with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
+            stored = routes.add_route(watch, route)
+        return routes.outline(stored)
+
+    def remove_route(self, serial: str, number: int, body) -> dict:
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"route_id"}
+            or not isinstance(body["route_id"], int)
+            or isinstance(body["route_id"], bool)
+        ):
+            raise ValueError(t("error.request"))
+        with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
+            route = routes.get_route(watch, number)
+            if route.route_id != body["route_id"]:
+                raise ValueError(t("error.route_changed"))
+            removed = routes.remove_route(watch, number)
+        return {
+            "removed": number,
+            "name": removed.name,
+            "backup": _display_path(settings.backup_dir()),
+        }
+
+    def export_route(self, serial: str, number: int) -> bytes | None:
+        root = data.device_dir(self.root, serial)
+        if any(port.serial == serial for port in cli.find_ports()):
+            try:
+                with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
+                    route = routes.get_route(watch, number)
+            except (routes.NoRoutesError, routes.NoRouteError):
+                return None
+        else:
+            route = next((route for route in routes.read_copy(root) if route.number == number), None)
+            if route is None:
+                return None
+        return routes.to_gpx(route)
 
     def change(self, serial: str, changes) -> dict:
         if not isinstance(changes, dict) or not all(isinstance(v, str) for v in changes.values()):
@@ -588,6 +677,20 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, t("error.not_found")) if result is None else self._json(result)
 
+    def _export_route(self, serial: str, number: int) -> None:
+        try:
+            body = self.app.export_route(serial, number)
+        except (DeviceError, wire.WireError, OSError) as e:
+            self._error(503, cli.explain(e))
+        except ValueError as e:
+            self._error(400, str(e))
+        else:
+            if body is None:
+                self._error(404, t("error.not_found"))
+                return
+            name = f'attachment; filename="route-{number}.gpx"'
+            self._send(200, body, "application/xml", Content_Disposition=name)
+
     def _backup(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanuk-sync-") as directory:
             target = Path(directory) / backup.default_name(datetime.now())
@@ -661,10 +764,14 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.sync_state, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.settings, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/routes", path):
+            self._run(self.app.routes, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/storage", path):
             self._run(self.app.storage, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/session/([\d-]+)", path):
             self._run(self.app.session, m[1], m[2])
+        elif m := re.fullmatch(r"/export/([^/]+)/route-(\d+)\.gpx", path):
+            self._export_route(m[1], int(m[2]))
         elif m := re.fullmatch(r"/export/([^/]+)/([\d-]+)\.(gpx|tcx)", path):
             try:
                 body = self.app.export(*m.groups())
@@ -689,24 +796,36 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type") != wanted:
             self._error(415, t("error.request"))
             return
+        path = unquote(url.path)
+        gpx_request = re.fullmatch(r"/api/[^/]+/routes(?:/preview)?", path)
         try:
             size = int(self.headers.get("Content-Length", 0))
             if url.path == "/api/restore" and size >= 0:
                 self._restore(size)
                 return
-            if not 0 <= size <= 65536:
+            limit = routes.MAX_GPX * 2 if gpx_request else JSON_MAX
+            if gpx_request and size > limit:
+                self.close_connection = True
+                self._error(413, t("error.gpx_too_large"))
+                return
+            if not 0 <= size <= limit:
                 raise ValueError
             body = json.loads(self.rfile.read(size))
         except ValueError:
             self._error(400, t("error.request"))
             return
-        path = unquote(url.path)
         if m := re.fullmatch(r"/api/([^/]+)/ask", path):
             self._run(self.app.ask_question, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/answer", path):
             self._run(self.app.answer, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/sync", path):
             self._run(self.app.sync, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/routes/preview", path):
+            self._run(self.app.preview_route, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/routes", path):
+            self._run(self.app.add_route, m[1], body)
+        elif m := re.fullmatch(r"/api/([^/]+)/routes/(\d+)/remove", path):
+            self._run(self.app.remove_route, m[1], int(m[2]), body)
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.change, m[1], body)
         elif m := re.fullmatch(r"/api/([^/]+)/start-date", path):

@@ -98,6 +98,7 @@ def collect(app: App, serials: list[str], languages: list[str]) -> tuple[dict, d
     "the same in every language". The aliases are request keys answered with the file
     of another key: a report without a start answers with the period of today.
     """
+    stored_routes = {serial: app.routes(serial) for serial in serials}
     found: dict[str, dict[str | None, object]] = {}
     aliases: dict[str, str] = {}
 
@@ -162,6 +163,10 @@ def collect(app: App, serials: list[str], languages: list[str]) -> tuple[dict, d
             keep(request_key("GET", f"{base}/weight"), lang, app.weight(serial))
             keep(request_key("GET", f"{base}/sync"), lang, app.sync_state(serial))
             keep(request_key("GET", f"{base}/settings"), lang, app.settings(serial))
+            keep(request_key("GET", f"{base}/routes"), lang, stored_routes[serial])
+            for route in stored_routes[serial]["items"] if lang == languages[0] else ():
+                number = route["number"]
+                keep(request_key("GET", f"/export/{serial}/route-{number}.gpx"), None, app.export_route(serial, number))
             storage = app.storage(serial)
             storage.update(
                 directory="~/.local/share/nanuk-sync",

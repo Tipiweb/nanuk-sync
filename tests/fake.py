@@ -7,7 +7,7 @@ import threading
 import tty
 
 from nanuk_sync import wire
-from nanuk_sync.device import GET, MAX_PAYLOAD, PUT
+from nanuk_sync.device import GET, MAX_PAYLOAD, PUT, REMOVE
 
 
 def date(y, m, d):
@@ -204,6 +204,9 @@ class FakeWatch:
                 if name.startswith(path):
                     child, slash, _ = name[len(path) :].partition("/")
                     sizes[child + slash] = 0 if slash else len(data)
+            if not sizes and path != "/":
+                self._status(103)
+                return
             entries = [wire.message(1, [wire.text(1, n), wire.uint(2, s)]) for n, s in sizes.items()]
             self._reply(wire.serialize(entries))
         elif path not in self.files:
@@ -269,3 +272,121 @@ class FakeLoop(FakeWatch):
             self._send(chunk, int(more), i & 0xFF)
             if more:
                 assert self._take(64)[:3] == bytes([1, 5, i & 0xFF])
+
+
+class RouteWatch(FakeWatch):
+    """A fake watch that keeps folders like the real one.
+
+    PUT on a path ending in / creates the folder, writing into a folder that
+    does not exist fails with status 200, an existing file is not overwritten
+    unless `overwrites` says so, and chosen writes or removals can be made to fail, before or after storing.
+    """
+
+    overwrites = False  # True for the settings, which are written over the old ones
+
+    def __init__(self, files=None, folders=(), fail_writes=(), corrupt_writes=(), fail_removes=(), after_writes=()):
+        super().__init__(files)
+        self.folders = {"/"}
+        for path in self.files:
+            self._add_parents(path)
+        for path in folders:
+            self.folders.add(path)
+            self._add_parents(path)
+        self.fail_writes = set(fail_writes)
+        self.corrupt_writes = set(corrupt_writes)
+        self.fail_removes = set(fail_removes)
+        self.after_writes = set(after_writes)
+        self.writes = []
+
+    @staticmethod
+    def _parent(path):
+        return path.rstrip("/").rsplit("/", 1)[0] + "/"
+
+    def _add_parents(self, path):
+        parent = self._parent(path)
+        while parent not in self.folders:
+            self.folders.add(parent)
+            parent = self._parent(parent)
+
+    def _answer(self, message):
+        head = int.from_bytes(message[:2], "little")
+        if head & 0x8000:
+            super()._answer(message)  # the queries, as before
+            return
+        operation = {f.number: f.value for f in wire.parse(message[2 : 2 + head])}
+        command, path, content = operation[1], operation[2].decode(), message[2 + head :]
+        if command == GET:
+            if path.endswith("/"):
+                self._list(path)
+            elif path in self.files:
+                self.reads.append(path)
+                self._reply(self.files[path])
+            else:
+                self._status(103)
+        elif command == PUT:
+            self.writes.append(path)
+            if path in self.fail_writes:
+                self._status(200)
+            elif path.endswith("/"):
+                self._mkdir(path)
+            else:
+                self._write(path, content)
+        elif command == REMOVE:
+            self._remove(path)
+        else:
+            self._status(101)
+
+    def _list(self, path):
+        if path not in self.folders:
+            self._status(103)
+            return
+        children = {}
+        for name in self.folders:
+            if name != path and self._parent(name) == path:
+                children[name[len(path) :]] = 0
+        for name, data in self.files.items():
+            if self._parent(name) == path:
+                children[name[len(path) :]] = len(data)
+        entries = [wire.message(1, [wire.text(1, n), wire.uint(2, s)]) for n, s in sorted(children.items())]
+        self._reply(wire.serialize(entries))
+
+    def _mkdir(self, path):
+        if path in self.folders:
+            self._status(104)
+        elif self._parent(path) not in self.folders:
+            self._status(200)  # writing into a folder that does not exist
+        else:
+            self.folders.add(path)
+            if path in self.after_writes:
+                self._status(200)  # created, but the watch reports a failure
+            else:
+                self._reply(b"")
+
+    def _write(self, path, content):
+        if path in self.files and not self.overwrites:
+            self._status(105)
+        elif self._parent(path) not in self.folders:
+            self._status(200)
+        else:
+            self.files[path] = b"corrupted" if path in self.corrupt_writes else content
+            if path in self.after_writes:
+                self._status(200)  # stored, but the watch reports a failure
+            else:
+                self._reply(b"")
+
+    def _remove(self, path):
+        if path in self.fail_removes:
+            self._status(200)
+        elif path.endswith("/"):
+            if path not in self.folders:
+                self._status(103)
+            elif any(self._parent(n) == path for n in (*self.folders, *self.files)):
+                self._status(200)  # not empty
+            else:
+                self.folders.discard(path)
+                self._reply(b"")
+        elif path in self.files:
+            del self.files[path]
+            self._reply(b"")
+        else:
+            self._status(103)
