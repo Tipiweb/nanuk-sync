@@ -9,13 +9,16 @@
 <script type="module" src="/app.js"></script>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 <header>
-  <h1>Nanuk Sync</h1>
-  <select id="device" hidden></select>
-  <p id="watch" role="status"></p>
-  <button id="sync" class="primary" disabled></button>
+  <h1><img src="icon.svg" alt="" width="34" height="34"><span>Nanuk Sync</span></h1>
+  <nav><div id="tabs" role="tablist"></div></nav>
+  <div class="device">
+    <select id="device" hidden></select>
+    <p id="watch" role="status"></p>
+  </div>
+  <button id="sync" class="orb small" disabled></button>
 </header>
-<nav><div id="tabs" role="tablist"></div></nav>
 <p id="message" role="alert" hidden></p>
 <main id="view"></main>
 <footer id="version" class="muted"></footer>

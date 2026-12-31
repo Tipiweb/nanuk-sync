@@ -14,6 +14,7 @@ import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
+from importlib.resources import files
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -24,7 +25,7 @@ from fake import FakeLoop, FakeWatch, clock, local, packed, session_files
 import nanuk_sync
 from nanuk_sync import backup, bluetooth, cli, data, device, export, i18n, settings, trends, wire
 from nanuk_sync.device import DeviceError, Port, StatusError, Watch
-from nanuk_sync.sync import pull
+from nanuk_sync.sync import SETTLED_FILE, last_copy, pull
 from nanuk_sync.web import App, Handler, make_server
 
 NOW = datetime(2026, 5, 4, 12, 30, tzinfo=timezone(timedelta(hours=2)))
@@ -266,6 +267,43 @@ class OlderDeviceTest(Base):
 
 
 class SettingsTest(Base):
+    def copy_settings(self):
+        watch = self.connect()
+        root = self.dir / "copy"
+        for file in settings.LAST_MODIFIED:
+            path = root / file.lstrip("/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.fake.files[file])
+        return root, watch
+
+    def test_read_copy(self):
+        root, watch = self.copy_settings()
+        self.assertEqual(settings.read_copy(root), settings.read_all(watch))
+
+    def test_read_copy_with_an_absent_file(self):
+        root, watch = self.copy_settings()
+        (root / settings.PHYSICAL.lstrip("/")).unlink()
+        expected = settings.read_all(watch)
+        for key, setting in settings.SETTINGS.items():
+            if setting.file == settings.PHYSICAL:
+                expected[key] = None
+        self.assertEqual(settings.read_copy(root), expected)
+
+    def test_read_copy_with_a_damaged_file(self):
+        root, watch = self.copy_settings()
+        expected = settings.read_all(watch)
+        path = root / settings.PHYSICAL.lstrip("/")
+        bad_value = wire.serialize([wire.message(3, [wire.uint(1, 70)]), wire.message(17, [wire.uint(1, 480)])])
+        for content in (b"\x08", bad_value):
+            with self.subTest(content=content):
+                path.write_bytes(content)
+                found = settings.read_copy(root)
+                for key, setting in settings.SETTINGS.items():
+                    if setting.file == settings.PHYSICAL:
+                        self.assertIsNone(found[key])
+                    else:
+                        self.assertEqual(found[key], expected[key])
+
     def test_change_keeps_everything_else(self):
         watch = self.connect()
         before = self.fake.files[settings.DEVICE]
@@ -347,6 +385,18 @@ class SettingsTest(Base):
 
 
 class SyncTest(Base):
+    def test_last_copy(self):
+        root = self.dir / "copy"
+        self.assertIsNone(last_copy(root))
+        root.mkdir()
+        path = root / SETTLED_FILE
+        path.write_bytes(b"{}\n")
+        moment = datetime(2026, 5, 4, 12, 30, 45, 123456)
+        os.utime(path, (moment.timestamp(), moment.timestamp()))
+        self.assertEqual(last_copy(root), moment.replace(microsecond=0))
+        path.unlink()
+        self.assertIsNone(last_copy(root))
+
     def test_incremental_copy(self):
         old = "/U/0/20200101/ACT/A.BPB"
         days = {f"/U/0/2026030{n}/ACT/A.BPB": b"abc" for n in range(1, 5)}
@@ -850,6 +900,25 @@ class WebTest(Base):
         response, body = self.request("POST", path, json.dumps(value), **{"Content-Type": "application/json"})
         return response.status, json.loads(body)
 
+    def put(self, root, name, content):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def storage_data(self):
+        contents = {name.lstrip("/"): content for name, content in session_files().items()}
+        contents["U/0/20260302/DSUM/DSUM.BPB"] = wire.serialize(
+            [wire.message(1, [wire.uint(1, 2026)]), wire.uint(2, 123)]
+        )
+        contents["U/0/20260303/SLEEP/SLEEPRES.BPB"] = wire.serialize(
+            [wire.message(1, local(2026, 3, 2, 23, 0)), wire.message(2, local(2026, 3, 3, 7, 0))]
+        )
+        root = self.app.root / "BBB"
+        for name, content in contents.items():
+            self.put(root, name, content)
+        return root, contents
+
     def sync(self, serial):
         """Post a sync, then poll GET until the copy ends (10 s at most). Return the final state."""
         status, state = self.post(f"/api/{serial}/sync", {})
@@ -871,6 +940,14 @@ class WebTest(Base):
         response, _ = self.request("GET", f"/?token={self.app.token}", Cookie="")
         self.assertEqual((response.status, response.getheader("Location")), (303, "/"))
         self.assertIn("HttpOnly; SameSite=Strict", response.getheader("Set-Cookie"))
+
+    def test_javascript_routes(self):
+        for name in ("app.js", "aurora.js", "arrange.js"):
+            with self.subTest(name=name):
+                response, body = self.request("GET", f"/{name}")
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("Content-Type"), "text/javascript; charset=utf-8")
+                self.assertEqual(body, files("nanuk_sync").joinpath("static", name).read_bytes())
 
     def test_language(self):
         for headers, path, expected in (
@@ -924,6 +1001,8 @@ class WebTest(Base):
         self.sync("AAA")
         devices = json.loads(self.request("GET", "/api/devices")[1])
         self.assertEqual([(d["serial"], d["connected"]) for d in devices], [("AAA", True), ("BBB", False)])
+        self.assertIsNotNone(devices[0]["last_copy"])
+        self.assertIsNone(devices[1]["last_copy"])
         self.assertEqual(json.loads(self.request("GET", "/api/BBB/history")[1]), {"sessions": [], "days": []})
         self.assertEqual(self.request("GET", "/api/BBB/overview")[0].status, 200)
         self.assertEqual(self.request("GET", "/api/BBB/settings")[0].status, 503)
@@ -937,8 +1016,86 @@ class WebTest(Base):
         self.assertEqual(self.post("/api/AAA/settings", ["weight"])[0], 400)
         status, result = self.post("/api/AAA/settings", {"alarm.time": "07:15"})
         self.assertEqual((status, result["changed"][0]["new"]), (200, "07:15"))
-        values = {s["key"]: s["value"] for s in json.loads(self.request("GET", "/api/AAA/settings")[1])}
+        response, body = self.request("GET", "/api/AAA/settings")
+        found = json.loads(body)
+        self.assertEqual(response.status, 200)
+        self.assertTrue(found["live"])
+        self.assertIsNone(found["date"])
+        values = {item["key"]: item["value"] for item in found["items"]}
         self.assertEqual(values["alarm.time"], "07:15")
+
+    def test_settings_come_from_copy_when_unplugged(self):
+        self.sync("AAA")
+        live = json.loads(self.request("GET", "/api/AAA/settings")[1])
+        with mock.patch.object(cli, "find_ports", list):
+            response, body = self.request("GET", "/api/AAA/settings")
+        found = json.loads(body)
+        stamp = last_copy(self.app.root / "AAA")
+        self.assertEqual(response.status, 200)
+        self.assertFalse(found["live"])
+        self.assertIsNotNone(stamp)
+        self.assertEqual(found["date"], stamp.isoformat())
+        self.assertEqual(found["items"], live["items"])
+
+    def test_settings_without_watch_or_copy_is_503(self):
+        response, body = self.request("GET", "/api/CCC/settings")
+        self.assertEqual(response.status, 503)
+        self.assertIn("error", json.loads(body))
+
+    def test_storage_route(self):
+        root, contents = self.storage_data()
+        with mock.patch.object(Path, "home", return_value=self.dir):
+            response, body = self.request("GET", "/api/BBB/storage")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(
+            json.loads(body),
+            {
+                "directory": "~/copy",
+                "real": None,
+                "files": len(contents),
+                "bytes": sum(len(content) for content in contents.values()),
+                "days": 2,
+                "nights": 1,
+                "sessions": 1,
+                "first": "2026-03-01",
+                "last": "2026-03-03",
+                "settings_backups": "~/state/nanuk-sync/backups",
+            },
+        )
+        data.set_start_date(root, date(2026, 3, 2))
+        filtered = self.app.storage("BBB")
+        self.assertEqual((filtered["days"], filtered["sessions"]), (2, 0))
+        self.assertEqual((filtered["first"], filtered["last"]), ("2026-03-02", "2026-03-03"))
+
+    def test_storage_route_with_a_symbolic_link(self):
+        self.storage_data()
+        link = self.dir / "linked"
+        link.symlink_to(self.app.root, target_is_directory=True)
+        self.app.root = link
+        with mock.patch.object(Path, "home", return_value=self.dir):
+            response, body = self.request("GET", "/api/BBB/storage")
+        found = json.loads(body)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(found["directory"], "~/linked")
+        self.assertEqual(found["real"], "~/copy")
+
+    def test_storage_skips_a_file_that_vanishes(self):
+        root, contents = self.storage_data()
+        name = "U/0/20260301/E/100000/00/SPORT.BPB"
+        missing = root / name
+        real_stat = Path.stat
+
+        def vanish(path, *args, **kwargs):
+            if path == missing:
+                path.unlink()
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", vanish):
+            found = self.app.storage("BBB")
+        self.assertEqual(found["files"], len(contents) - 1)
+        self.assertEqual(found["bytes"], sum(len(content) for content in contents.values()) - len(contents[name]))
+        self.assertEqual(found["sessions"], 1)
 
     def test_a_client_that_stops_is_dropped(self):
         with mock.patch.object(Handler, "timeout", 0.3):

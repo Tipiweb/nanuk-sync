@@ -4,6 +4,15 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
 
 ## Unreleased
 
+- A new look for the web app: a slow aurora behind the page (it can be stopped in the settings, and it stays still when
+  the system asks for less motion), larger figures, and a ring to sync that shows the battery, then the copied files
+- The widgets of the home page are moved with the mouse. *Customize* hides them, and moves them with a finger or the
+  arrow keys. The last night tells the time asleep, the time in bed and the length of each stage, and the activity shows
+  today's steps at once
+- The assistant is on the home page, in place of the *Questions* tab. Four questions are answered without any AI model;
+  the model is chosen in the settings
+- The settings of the watch are shown without the cable, as they were last copied. They unlock when it is plugged in
+- The settings tell where the data is, how much there is, and that an update does not touch it. A device can be named
 - An online demo of the web app with invented data: https://tipiweb.github.io/nanuk-sync/
 - The list of the tested watches, with what was checked on each and how to try another one ([docs/watches.md](docs/watches.md))
 - Install on a Mac with one line, with Homebrew: `brew install tipiweb/tap/nanuk-sync`

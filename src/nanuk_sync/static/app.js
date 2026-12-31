@@ -1,3 +1,6 @@
+import { arrange } from "./arrange.js";
+import { aurora } from "./aurora.js";
+
 // -- language --------------------------------------------------------------
 
 const about = await (await fetch("/api/app")).json();
@@ -14,6 +17,9 @@ function t(key, values = {}) {
 }
 
 const $ = id => document.getElementById(id);
+const movingSky = () => localStorage.getItem("background") !== "off";
+const sky = aurora($("sky"));
+sky.animate(movingSky());
 const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString(lang, { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const bare = name => name.replace(/ \(.*/, ""); // without its unit
 const signed1 = v => v > 0 ? `+${number(v, 1)}` : number(v, 1);
@@ -55,12 +61,14 @@ async function api(path, body) {
   if (!r.ok) throw new Error(result.error);
   return result;
 }
+let sayTimer = 0;
 function say(text, bad = false) {
   const m = $("message");
   m.hidden = !text;
   m.textContent = text ?? "";
   m.classList.toggle("bad", bad);
-  if (text) m.scrollIntoView({ block: "nearest" });
+  clearTimeout(sayTimer);
+  if (text && !bad) sayTimer = setTimeout(() => say(), 9000); // an error stays until the next action
 }
 
 // -- tooltip ---------------------------------------------------------------
@@ -386,6 +394,7 @@ function table(parent, columns, items) {
 // -- views -----------------------------------------------------------------
 
 const EMPTY = { sessions: [], days: [] };
+let live = null; // the settings on the page come from the watch (true) or from its copy (false); null elsewhere
 let devices = [], serial = null, history = EMPTY, current = "overview", request = 0, busy = false;
 let weightOpen = false; // the weight view is open inside the Home tab
 const HOME_TITLES = {
@@ -395,10 +404,15 @@ const HOME_TITLES = {
 };
 const HOME_WIDGETS = Object.keys(HOME_TITLES);
 
+/** Write a value: the words and units are smaller than the digits. */
+function figure(box, value) {
+  if (!/\d/.test(value)) return box.append(value);
+  for (const part of value.split(/(\p{L}[\p{L}\p{M}'’ -]*|%)/u)) if (part) box.append(/^[\p{L}%]/u.test(part) ? add(null, "span", { className: "unit", textContent: part }) : part);
+}
 function tile(parent, name, value, note) {
   const box = add(parent, "div");
   add(box, "dt", { textContent: name });
-  add(box, "dd", { textContent: value });
+  figure(add(box, "dd"), value);
   if (note) add(box, "dd", { className: "note", textContent: note });
 }
 const empty = (view, key) => add(view, "p", { className: "muted", textContent: t(key) });
@@ -519,37 +533,76 @@ function saveHomePrefs(prefs) {
 // one large value, a small drawing, one line of note. The button opens the detail.
 function widgetCard(grid, name, value, note, onopen, hasChart = true) {
   const card = add(grid, "section", { className: "card widget" });
+  card.dataset.name = name;
   const title = add(card, "h3", { className: "widget-title" });
-  add(title, "button", { className: "widget-link", textContent: t(HOME_TITLES[name]), onclick: onopen });
-  add(card, "p", { className: "widget-value", textContent: value });
+  add(title, "button", { className: "widget-link", textContent: t(HOME_TITLES[name]), onclick: () => { if (!customizing) onopen(); } });
+  figure(add(card, "p", { className: "widget-value" }), value);
   const chart = hasChart ? add(card, "div", { className: "widget-chart" }) : null;
   if (note) add(card, "p", { className: "widget-note muted", textContent: note });
   return { card, chart };
 }
 
+/** One icon: a few strokes in a 24x24 box. */
+function icon(parent, d, className = "") {
+  const root = svg(parent, "svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: className });
+  svg(root, "path", { d });
+  return root;
+}
+
 // The width of a drawing on screen: its box has no padding, unlike a card.
 const widgetWidth = box => Math.max(120, box.clientWidth);
 
-// The phases of the last night as thin blocks on 4 levels, or one bar with
-// interruptions when the device does not know the stages.
+// The phases of the last night as blocks on 4 levels with their names, the hours below,
+// or sleep and interruptions when the device does not know the stages.
 function nightWidgetSvg(box, night, label) {
-  const W = widgetWidth(box), H = 56;
-  const lanes = night.stages === false
-    ? [["asleep", "f1"], ["awake", "f0"]]
-    : [["awake", "f0"], ["rem", "f3"], ["light", "f2"], ["deep", "f1"]];
-  const row = H / lanes.length;
+  const W = widgetWidth(box), H = Math.max(150, Math.min(210, box.clientHeight)), left = W > 340 ? 74 : 0;
+  const lanes = night.stages === false ? [["asleep", "f1"], ["awake", "f0"]] : STAGES;
+  const row = (H - 22) / lanes.length;
   const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
-  const x = s => s / night.seconds * W;
+  const x = s => left + s / night.seconds * (W - left);
+  lanes.forEach(([stage], i) => {
+    svg(root, "line", { x1: left, x2: W, y1: row * (i + .5), y2: row * (i + .5), class: "gridline" });
+    if (left) svg(root, "text", { x: 0, y: row * (i + .5) + 4 }, t(`web.${stage}`));
+  });
+  const blocks = svg(root, "g", { class: "wipe" });
   night.phases.forEach((p, i) => {
     const end = night.phases[i + 1]?.at ?? night.seconds;
     const lane = lanes.findIndex(([stage]) => stage === p.stage);
     if (end <= p.at || lane < 0) return;
-    svg(root, "rect", {
-      x: x(p.at).toFixed(1), y: (row * lane + 2).toFixed(1),
-      width: Math.max(1, x(end) - x(p.at) - 0.5).toFixed(1), height: (row - 4).toFixed(1),
-      rx: 1, class: lanes[lane][1],
+    const height = Math.min(26, row - 8);
+    svg(blocks, "rect", {
+      x: x(p.at).toFixed(1), y: (row * (lane + .5) - height / 2).toFixed(1),
+      width: Math.max(1.5, x(end) - x(p.at) - .5).toFixed(1), height: height.toFixed(1),
+      rx: 3, class: lanes[lane][1],
     });
   });
+  svg(root, "text", { x: left, y: H - 2 }, night.start);
+  svg(root, "text", { x: W, y: H - 2, "text-anchor": "end" }, night.end);
+}
+
+/** How long each stage lasted, with its colour: the legend of the drawing at the same time. */
+function nightShares(card, night) {
+  if (night.stages === false) return;
+  const list = add(card, "dl", { className: "shares" });
+  for (const [stage, fill] of STAGES.toReversed()) {
+    const seconds = night.phases.reduce((sum, p, i) => sum + (p.stage === stage ? (night.phases[i + 1]?.at ?? night.seconds) - p.at : 0), 0);
+    const box = add(list, "div");
+    svg(svg(box, "svg", { viewBox: "0 0 10 10", "aria-hidden": "true" }), "circle", { cx: 5, cy: 5, r: 5, class: fill });
+    add(box, "dt", { textContent: t(`web.${stage}`) });
+    add(box, "dd", { textContent: seconds < 3570 ? `${Math.round(seconds / 60)} min` : hours(Math.round(seconds / 60)) });
+  }
+}
+
+/** Where the last value stands in the usual range: shown while there are too few recent nights for a line. */
+function rangeGauge(box, metric, label) {
+  const { low, high, value } = metric, room = Math.max(high - low, 1) * .6;
+  const from = Math.min(low, value) - room, to = Math.max(high, value) + room;
+  const place = v => `${((v - from) / (to - from) * 100).toFixed(1)}%`;
+  const gauge = add(box, "div", { className: "gauge", role: "img", "aria-label": label });
+  const usual = add(gauge, "span", { className: "usual" });
+  usual.style.left = place(low);
+  usual.style.right = `${(100 - parseFloat(place(high))).toFixed(1)}%`;
+  add(gauge, "span", { className: "here" }).style.left = place(value);
 }
 
 // A line over 14 days, the band that holds 8 of 10 past nights behind it,
@@ -558,7 +611,8 @@ function metricWidgetSvg(box, metric, label) {
   const W = widgetWidth(box), H = 56, pad = 4;
   const values = metric.series.map(s => s.value);
   const known = values.filter(v => v != null);
-  if (!known.length) return;
+  if (known.length < 4 && metric.low != null) return rangeGauge(box, metric, label);
+  if (known.length < 2) return; // the value is already written
   const seen = [...known, metric.low, metric.high].filter(v => v != null);
   const lo = Math.min(...seen), hi = Math.max(...seen);
   const x = i => pad + i / (values.length - 1 || 1) * (W - 2 * pad);
@@ -575,7 +629,7 @@ function metricWidgetSvg(box, metric, label) {
     d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
     pen = true;
   });
-  svg(root, "path", { d, class: "line" });
+  svg(root, "path", { d, class: "line", pathLength: 1 });
   const last = values.at(-1);
   if (last != null) svg(root, "circle", { cx: x(values.length - 1).toFixed(1), cy: y(last).toFixed(1), r: 4, class: "dot" });
 }
@@ -591,25 +645,25 @@ function balanceWidgetSvg(box, balance, label) {
     const h = Math.max(2, Math.abs(value) / most * (middle - 2));
     svg(root, "rect", {
       x: (i * slot + 1).toFixed(1), y: (value > 0 ? middle - h : middle).toFixed(1),
-      width: (slot - 2).toFixed(1), height: h.toFixed(1), rx: 1, class: i === balance.series.length - 1 ? "f1" : "f0",
+      width: (slot - 2).toFixed(1), height: h.toFixed(1), rx: 2, class: i === balance.series.length - 1 ? "f1" : "f0",
     });
   });
 }
 
-// Seven bars of steps, the last one (today or the last day) stronger.
+// Seven bars of steps with the first letter of their day, the last one (today or the last day) stronger.
 function activityWidgetSvg(box, activity, label) {
-  const W = widgetWidth(box), H = 56, pad = 2;
+  const W = widgetWidth(box), H = 76, foot = 16;
   const values = activity.series.map(s => s.value ?? 0);
-  const most = Math.max(...values, 1);
-  const slot = (W - 2 * pad) / values.length;
+  const most = Math.max(...values, 1), slot = W / values.length, width = Math.min(26, slot - 4);
   const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
-  values.forEach((v, i) => {
-    const h = v / most * (H - 2 * pad);
-    if (h <= 0) return;
+  activity.series.forEach((s, i) => {
+    svg(root, "text", { x: ((i + .5) * slot).toFixed(1), y: H - 1, "text-anchor": "middle" },
+      utc(s.date).toLocaleDateString(lang, { weekday: "narrow", timeZone: "UTC" }));
+    if (s.value == null) return; // not known is not zero
+    const h = Math.max(3, values[i] / most * (H - foot)), last = i === values.length - 1;
     svg(root, "rect", {
-      x: (pad + i * slot + 1).toFixed(1), y: (H - pad - h).toFixed(1),
-      width: Math.max(1, slot - 2).toFixed(1), height: h.toFixed(1), rx: 1,
-      class: i === values.length - 1 ? "f1" : "f0",
+      x: ((i + .5) * slot - width / 2).toFixed(1), y: (H - foot - h).toFixed(1),
+      width: width.toFixed(1), height: h.toFixed(1), rx: Math.min(4, h / 2), class: `grow ${last ? "f1" : "f0"}`,
     });
   });
 }
@@ -623,20 +677,20 @@ function weightWidgetSvg(box, weight, label) {
   const y = v => hi > lo ? H - pad - (v - lo) / (hi - lo) * (H - 2 * pad) : H / 2;
   const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
   const d = points.map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
-  if (points.length > 1) svg(root, "path", { d, class: "line" });
+  if (points.length > 1) svg(root, "path", { d, class: "line", pathLength: 1 });
   svg(root, "circle", { cx: x(points.at(-1)).toFixed(1), cy: y(values.at(-1)).toFixed(1), r: 4, class: "dot" });
 }
 
 // The outline of the track, in a box that keeps its proportions.
 function sessionWidgetSvg(box, session, label) {
   if (!session.track?.length) return;
-  const W = widgetWidth(box), H = 56, pad = 4;
+  const W = widgetWidth(box), H = 84, pad = 4;
   const side = Math.min(W, H) - 2 * pad;
   const ox = (W - side) / 2, oy = (H - side) / 2;
   const root = svg(box, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
   const d = session.track.map((p, i) =>
     (i ? "L" : "M") + (ox + p[0] * side).toFixed(1) + " " + (oy + p[1] * side).toFixed(1)).join("");
-  svg(root, "path", { d, class: "line" });
+  svg(root, "path", { d, class: "line", pathLength: 1 });
 }
 
 // This week next to the previous one up to the same weekday: two bars of time.
@@ -658,27 +712,32 @@ function buildWidget(grid, name, home, kept, later) {
   if (name === "night" && home.night) {
     const n = home.night;
     const value = hours(n.minutes);
-    const { chart } = widgetCard(grid, name, value, [...older(home, n.date), `${n.start} – ${n.end}`].join(" · "), () => select("sleep"));
+    // Asleep, then in bed: the two are easily taken for each other.
+    const note = [...older(home, n.date), t("web.home_in_bed", { bed: hours(n.minutes + n.awake), awake: n.awake })].join(" · ");
+    const { card, chart } = widgetCard(grid, name, value, "", () => select("sleep"));
+    card.classList.add("big");
+    chart.before(add(null, "p", { className: "widget-note muted", textContent: note }));
+    nightShares(card, n);
     later.push(() => nightWidgetSvg(chart, n, `${t("web.home_night")}: ${value}, ${n.start} – ${n.end}`));
   }
   if (name === "night_hr" && home.night_hr) {
     const m = home.night_hr;
     const value = `${number(m.value)} bpm`;
-    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band", { low: number(m.low), high: number(m.high) }) : t("web.home_nights_known", { n: m.count })].join(" · ");
     const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
     later.push(() => metricWidgetSvg(chart, m, `${t("web.home_night_hr")}: ${value}`));
   }
   if (name === "night_hrv" && home.night_hrv) {
     const m = home.night_hrv;
     const value = `${number(m.value)} ms`;
-    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band", { low: number(m.low), high: number(m.high) }) : t("web.home_nights_known", { n: m.count })].join(" · ");
     const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
     later.push(() => metricWidgetSvg(chart, m, `${t("web.home_night_hrv")}: ${value}`));
   }
   if (name === "breathing" && home.breathing) {
     const m = home.breathing;
     const value = t("web.per_minute", { value: number(m.value, 1) });
-    const note = [...older(home, m.date), m.low != null ? t("web.home_band") : t("web.home_nights_known", { n: m.count })].join(" · ");
+    const note = [...older(home, m.date), m.low != null ? t("web.home_band", { low: number(m.low, 1), high: number(m.high, 1) }) : t("web.home_nights_known", { n: m.count })].join(" · ");
     const { chart } = widgetCard(grid, name, value, note, () => select("sleep"));
     later.push(() => metricWidgetSvg(chart, m, `${t("web.breathing")}: ${value}`));
   }
@@ -730,6 +789,8 @@ function buildWidget(grid, name, home, kept, later) {
   }
 }
 
+let customizing = false; // the widgets are being arranged: a press on one does not open it
+
 function renderWidgets(grid, home, kept) {
   grid.replaceChildren();
   const prefs = loadHomePrefs(), later = [];
@@ -737,53 +798,64 @@ function renderWidgets(grid, home, kept) {
   later.forEach(draw => draw());
 }
 
-// The "Customize" panel: one row per widget, with a checkbox and up/down buttons.
-// Moving keeps the keyboard focus on the button that was used.
-function renderCustomizePanel(panel, grid, home, kept, onDone) {
-  panel.replaceChildren();
-  const prefs = loadHomePrefs();
-  for (const name of prefs.order) {
-    const row = add(panel, "div", { className: "home-customize-row" });
-    const label = add(row, "label");
-    const box = add(label, "input", { type: "checkbox", checked: !prefs.hidden.includes(name) });
-    add(label, "span", { textContent: t(HOME_TITLES[name]) });
-    box.onchange = () => {
-      const p = loadHomePrefs();
-      p.hidden = box.checked ? p.hidden.filter(n => n !== name) : [...p.hidden, name];
-      saveHomePrefs(p);
-      renderWidgets(grid, home, kept);
-    };
-    for (const [dir, key, arrow] of [[-1, "web.home_up", "↑"], [1, "web.home_down", "↓"]]) {
-      const btn = add(row, "button", { type: "button", textContent: arrow });
-      btn.setAttribute("aria-label", `${t(key)}: ${t(HOME_TITLES[name])}`);
-      btn.dataset.widget = name;
-      btn.dataset.dir = String(dir);
-      btn.disabled = dir < 0 ? prefs.order.indexOf(name) === 0 : prefs.order.indexOf(name) === prefs.order.length - 1;
-      btn.onclick = () => {
-        const p = loadHomePrefs();
-        const i = p.order.indexOf(name), j = i + dir;
-        if (j < 0 || j >= p.order.length) return;
-        [p.order[i], p.order[j]] = [p.order[j], p.order[i]];
-        saveHomePrefs(p);
-        renderWidgets(grid, home, kept);
-        renderCustomizePanel(panel, grid, home, kept, onDone);
-        // At either end the button is disabled and cannot hold the focus: use the other one.
-        const pair = d => panel.querySelector(`button[data-widget="${name}"][data-dir="${d}"]`);
-        (pair(dir).disabled ? pair(-dir) : pair(dir)).focus();
-      };
+/** The widgets and their "Customize" mode. They move with the mouse at any time. */
+function showWidgets(view, home, kept) {
+  const bar = add(view, "div", { className: "widget-bar" });
+  add(bar, "h2", { textContent: t("web.home_widgets") });
+  const help = add(bar, "p", { className: "muted small", textContent: t("web.home_move"), hidden: true });
+  const reset = add(bar, "button", { textContent: t("web.home_reset"), hidden: true });
+  const toggle = add(bar, "button", { textContent: t("web.home_customize") });
+  const tray = add(view, "div", { className: "widget-tray", hidden: true });
+  const grid = add(view, "div", { className: "widget-grid" });
+  customizing = false;
+
+  const draw = () => {
+    renderWidgets(grid, home, kept);
+    grid.classList.toggle("editing", customizing);
+    help.hidden = reset.hidden = !customizing;
+    toggle.textContent = t(customizing ? "web.home_done" : "web.home_customize");
+    toggle.classList.toggle("primary", customizing);
+    const { hidden } = loadHomePrefs();
+    tray.hidden = !customizing || !hidden.length;
+    tray.replaceChildren(add(null, "span", { className: "muted small", textContent: t("web.home_hidden") }));
+    for (const name of hidden) add(tray, "button", { textContent: `+ ${t(HOME_TITLES[name])}`, onclick: () => keep(name, false) });
+    // Drawn once: a card that changes place in the page would play its drawing again.
+    grid.classList.remove("settled");
+    setTimeout(() => grid.classList.add("settled"), 1600);
+    if (!customizing) return;
+    for (const card of grid.children) {
+      const { name } = card.dataset, label = `${t("web.home_hide")}: ${t(HOME_TITLES[name])}`;
+      add(card, "button", { className: "widget-hide", textContent: "✕", title: label, "aria-label": label, onclick: () => keep(name, true) });
     }
-  }
-  const actions = add(panel, "div", { className: "row actions" });
-  add(actions, "button", { className: "primary", textContent: t("web.home_done"), onclick: onDone });
-  add(actions, "button", {
-    textContent: t("web.home_reset"),
-    onclick: () => {
-      try { localStorage.removeItem("home"); } catch { /* ignore */ }
-      renderWidgets(grid, home, kept);
-      renderCustomizePanel(panel, grid, home, kept, onDone);
-      panel.querySelector(".actions button:last-child").focus();
+  };
+  const keep = (name, hide) => {
+    const prefs = loadHomePrefs();
+    prefs.hidden = hide ? [...prefs.hidden, name] : prefs.hidden.filter(n => n !== name);
+    saveHomePrefs(prefs);
+    draw();
+    toggle.focus(); // the button that was used is gone
+  };
+  toggle.onclick = () => { customizing = !customizing; draw(); };
+  reset.onclick = () => {
+    try { localStorage.removeItem("home"); } catch { /* ignore */ }
+    draw();
+  };
+  grid.addEventListener("pointermove", e => {
+    const card = e.target.closest?.(".widget"), box = card?.getBoundingClientRect();
+    card?.style.setProperty("--mx", `${e.clientX - box.left}px`);
+    card?.style.setProperty("--my", `${e.clientY - box.top}px`);
+  });
+  arrange(grid, {
+    editing: () => customizing,
+    describe: (name, position, total) => t("web.home_moved", { name: t(HOME_TITLES[name]), position, total }),
+    onchange: names => {
+      // The widgets that are hidden or have no data keep their place in the list.
+      const prefs = loadHomePrefs(), moved = [...names];
+      prefs.order = prefs.order.map(name => names.includes(name) ? moved.shift() : name);
+      saveHomePrefs(prefs);
     },
   });
+  draw();
 }
 
 // The weight view: the weight card of the whole app, with a way back to the home page.
@@ -808,40 +880,22 @@ async function showOverview(view) {
   ]);
   if (mine !== request) return;
 
-  // The header line: today's date in full, the last data when it is older,
-  // and the "Customize" button at the right.
-  const header = add(view, "div", { className: "row spread home-header" });
-  const dateLine = add(header, "p", { className: "muted", textContent: longDay(home.today) });
+  // The sentences about the last night are the title of the page; the copy is next to them.
+  const hero = add(view, "div", { className: "hero" }), words = add(hero, "div");
+  const dateLine = add(words, "p", { className: "hero-date", textContent: longDay(home.today) });
   if (home.last && home.last < home.today)
     dateLine.textContent += " · " + t("web.home_last_data", { date: fullDay(home.last) });
-  const customizeButton = add(header, "button", { textContent: t("web.home_customize") });
+  // One sentence is large, what follows it is not.
+  home.sentences.flatMap(text => text.split(/(?<=\.) (?=\p{Lu})/u)).forEach((sentence, i) => add(words, "p", { className: i ? "hero-next" : "hero-first", textContent: sentence }));
+  const copy = add(hero, "div", { className: "hero-sync" });
+  orb(add(copy, "button", { className: "orb", onclick: startSync }));
+  add(copy, "p", { id: "sync-hint" });
+  showSync();
 
-  // The panel that "Customize" opens, between the header and the sentences.
-  const panel = add(view, "div", { className: "home-customize", hidden: true });
+  if (localStorage.getItem("assistant") !== "off") showAssistant(view);
+  showWidgets(view, home, kept);
 
-  // One or two plain sentences about the last night, in the language of the request.
-  if (home.sentences?.length) {
-    const card = add(view, "section", { className: "card sentences" });
-    for (const sentence of home.sentences) add(card, "p", { textContent: sentence });
-  }
-
-  // The grid of widgets, in the order and with the hidden ones of the person.
-  const grid = add(view, "div", { className: "widget-grid" });
-  renderWidgets(grid, home, kept);
-
-  const closePanel = () => {
-    panel.hidden = true;
-    customizeButton.hidden = false;
-    customizeButton.focus();
-  };
-  customizeButton.onclick = () => {
-    customizeButton.hidden = true;
-    panel.hidden = false;
-    renderCustomizePanel(panel, grid, home, kept, closePanel);
-    panel.querySelector("input").focus();
-  };
-
-  // The existing cards, after the widgets.
+  view = add(view, "div", { className: "home-lists" });
   if (found.advice.length) {
     const card = add(view, "section", { className: "card" });
     add(card, "h3", { textContent: t("web.advice") });
@@ -1307,55 +1361,33 @@ async function showReport(view) {
     add(view, "p", { className: "muted", textContent: t("web.report.no_data") });
 }
 
-async function showAsk(view) {
-  if (!serial) return empty(view, "web.empty");
+// Questions that need no model: each one is a calculation of answers.py.
+const READY = [
+  ["web.ask.example_sleep", "sleep", "judge", "last_7_days"],
+  ["web.ask.example_activity", "steps", "compare_with_before", "last_28_days"],
+  ["web.ask.example_heart", "night_hr", "compare_with_before", "last_7_days"],
+  ["web.ask.example_sessions", "session_time", "highest", "everything"],
+];
+
+/** The assistant of the home page. Its model is chosen in the settings. */
+async function showAssistant(view) {
+  const card = add(view, "section", { className: "card ask", "aria-label": t("web.ask") });
   const mine = request;
   let found;
-  try { found = await api(`${base()}/ask`); } catch (e) { return say(e.message, true); }
+  try { found = await api(`${base()}/ask`); } catch (e) { card.remove(); return say(e.message, true); }
   if (mine !== request) return;
-  const card = add(view, "section", { className: "card" });
-  add(card, "h3", { textContent: t("web.ask") });
-  add(card, "p", { className: "muted", textContent: t("web.ask.local_note") });
   let ticket = 0; // a late answer must never replace a newer one
 
-  // The question field comes first; it is hidden when there is no local model.
-  let ask = null;
-  if (found.error) {
-    add(card, "p", { className: "notice", textContent: found.error });
-  } else {
-    add(card, "label", { textContent: t("web.ask.question_label") });
-    const question = add(card, "textarea", {
-      className: "ask-question", rows: 3, maxLength: 2000,
-      placeholder: t("web.ask.question_placeholder"), "aria-label": t("web.ask.question_label"),
-    });
-    let model = found.models.reduce((a, b) => a.size >= b.size ? a : b).name;
-    let modelList = null;
-    const row = add(card, "div", { className: "row" });
-    const button = add(row, "button", { className: "primary", textContent: t("web.ask.send") });
-    if (found.models.length > 1) {
-      const label = add(row, "label", {}, t("web.ask.model") + " ");
-      modelList = add(label, "select", { className: "ask-model" });
-      found.models.forEach(item => add(modelList, "option", { value: item.name, textContent: item.name }));
-      modelList.value = model;
-      modelList.onchange = () => { model = modelList.value; };
-    }
-    ask = { question, button, model: () => modelList ? modelList.value : model };
-    const examples = add(card, "div", { className: "row ask-examples" });
-    for (const key of ["web.ask.example_sleep", "web.ask.example_activity", "web.ask.example_sessions"]) {
-      add(examples, "button", { type: "button", textContent: t(key), onclick: () => { question.value = t(key); question.focus(); } });
-    }
-  }
-
-  // The three menus always work, with or without a model, and answer at once when changed.
-  if (ask) add(card, "h3", { className: "ask-menus", textContent: t("web.ask.menus") });
-  const row = add(card, "div", { className: "row" });
-  const metricList = add(add(row, "label", {}, t("web.ask.metric") + " "), "select", { className: "ask-choice", "aria-label": t("web.ask.metric") });
-  const measureList = add(add(row, "label", {}, t("web.ask.measure") + " "), "select", { className: "ask-choice", "aria-label": t("web.ask.measure") });
-  const periodList = add(add(row, "label", {}, t("web.period") + " "), "select", { className: "ask-choice", "aria-label": t("web.period") });
-  for (const [id, text] of Object.entries(found.labels.metrics)) add(metricList, "option", { value: id, textContent: text });
-  for (const period of found.periods) add(periodList, "option", { value: period.id, textContent: period.label });
-  periodList.value = "last_7_days";
-  const out = add(card, "div");
+  const form = add(card, "div", { className: "ask-bar" });
+  icon(form, "M12 2l2.1 6.4a2.4 2.4 0 0 0 1.5 1.5L22 12l-6.4 2.1a2.4 2.4 0 0 0-1.5 1.5L12 22l-2.1-6.4a2.4 2.4 0 0 0-1.5-1.5L2 12l6.4-2.1a2.4 2.4 0 0 0 1.5-1.5z", "ask-spark");
+  const question = add(form, "input", {
+    type: "text", className: "ask-question", maxLength: 2000, disabled: !!found.error, "aria-label": t("web.ask.question_label"),
+    placeholder: t(found.error ? "web.ask.no_model" : "web.ask.question_placeholder"),
+  });
+  const button = add(form, "button", { className: "primary ask-send", title: t("web.ask.send"), "aria-label": t("web.ask.send"), hidden: !!found.error });
+  icon(button, "M12 19V5M5.5 11.5 12 5l6.5 6.5");
+  const examples = add(card, "div", { className: "row ask-examples" });
+  const out = add(card, "div", { className: "ask-out", "aria-live": "polite" });
 
   const show = result => {
     const block = add(out, "div", { className: "ask-result" });
@@ -1368,6 +1400,39 @@ async function showAsk(view) {
       if (item.source) add(text, "a", { href: item.source, target: "_blank", rel: "noreferrer", textContent: t("web.source") });
     }
   };
+  const stillMine = (mineTicket, askedSerial) => mine === request && mineTicket === ticket && serial === askedSerial;
+  /** Show the question at once, then what `get` brings. */
+  const answer = async (asked, get) => {
+    const mineTicket = ++ticket, askedSerial = serial;
+    out.replaceChildren();
+    if (asked) add(out, "p", { className: "ask-asked", textContent: asked });
+    const wait = add(out, "div", { className: "ask-wait", role: "status", "aria-label": t("web.ask.thinking") }, add(null, "i"), add(null, "i"), add(null, "i"));
+    try {
+      const result = await get();
+      if (stillMine(mineTicket, askedSerial)) { wait.remove(); return result; }
+    } catch (e) {
+      if (stillMine(mineTicket, askedSerial)) { wait.remove(); say(e.message, true); }
+    }
+  };
+  const calculate = async (asked, metric, measure, period) => {
+    const result = await answer(asked, () => api(`${base()}/answer`, { metric, measure, period }));
+    if (result) show(result);
+  };
+  for (const [key, ...choice] of READY) add(examples, "button", { textContent: t(key), onclick: () => calculate(t(key), ...choice) });
+
+  // The three menus always work, with or without a model, and answer at once when changed.
+  const menus = add(null, "div", { className: "row ask-menus", hidden: true });
+  const own = add(examples, "button", { textContent: t("web.ask.menus"), "aria-expanded": "false", onclick: () => {
+    menus.hidden = !menus.hidden;
+    own.setAttribute("aria-expanded", !menus.hidden);
+    if (!menus.hidden) answerMenus();
+  } });
+  examples.after(menus);
+  const menu = key => add(add(menus, "label", {}, t(key) + " "), "select", { className: "ask-choice" });
+  const metricList = menu("web.ask.metric"), measureList = menu("web.ask.measure"), periodList = menu("web.period");
+  for (const [id, text] of Object.entries(found.labels.metrics)) add(metricList, "option", { value: id, textContent: text });
+  for (const period of found.periods) add(periodList, "option", { value: period.id, textContent: period.label });
+  periodList.value = "last_7_days";
   const fillMeasures = metric => {
     // The measures menu only shows what the metric supports.
     const before = measureList.value;
@@ -1375,35 +1440,19 @@ async function showAsk(view) {
       add(null, "option", { value: measure, textContent: found.labels.measures[measure] })));
     if (found.supported[metric].includes(before)) measureList.value = before;
   };
-  const stillMine = (mineTicket, askedSerial, askedTab) =>
-    mine === request && mineTicket === ticket && serial === askedSerial && current === askedTab;
-  const answerMenus = async () => {
-    const mineTicket = ++ticket, askedSerial = serial, askedTab = current;
-    out.replaceChildren();
-    try {
-      const result = await api(`${base()}/answer`, {
-        metric: metricList.value, measure: measureList.value, period: periodList.value,
-      });
-      if (!stillMine(mineTicket, askedSerial, askedTab)) return;
-      show(result);
-    } catch (e) {
-      if (stillMine(mineTicket, askedSerial, askedTab)) say(e.message, true);
-    }
-  };
+  const answerMenus = () => calculate("", metricList.value, measureList.value, periodList.value);
   metricList.onchange = () => { fillMeasures(metricList.value); answerMenus(); };
-  measureList.onchange = answerMenus;
-  periodList.onchange = answerMenus;
+  measureList.onchange = periodList.onchange = answerMenus;
   fillMeasures(metricList.value);
-  answerMenus(); // the first choice is answered too: a menu says nothing when its value does not change
 
-  if (ask) ask.button.onclick = async () => {
-    const mineTicket = ++ticket, askedSerial = serial, askedTab = current;
-    ask.button.disabled = true;
-    ask.button.textContent = t("web.ask.thinking");
-    out.replaceChildren();
+  const send = async () => {
+    const asked = question.value.trim();
+    if (!asked || button.disabled) return;
+    button.disabled = true;
+    question.value = "";
     try {
-      const result = await api(`${base()}/ask`, { question: ask.question.value, model: ask.model() });
-      if (!stillMine(mineTicket, askedSerial, askedTab)) return;
+      const result = await answer(asked, () => api(`${base()}/ask`, { question: asked, model: chosenModel(found.models) }));
+      if (!result) return;
       if (result.calculations.length) {
         result.calculations.forEach(show);
         // The menus take the first calculation: a misread question is corrected with one click.
@@ -1413,20 +1462,42 @@ async function showAsk(view) {
         measureList.value = first.measure;
         periodList.value = first.period;
       } else {
-        add(out, "p", { className: "notice", textContent: t("web.ask.not_measured") });
+        add(out, "p", { className: "ask-result", textContent: t("web.ask.not_measured") });
       }
-      add(out, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
-      const details = add(out, "details", { className: "ask-received" });
+      const details = add(out, "details", { className: "ask-received small" });
       add(details, "summary", { textContent: t("web.ask.received") });
+      add(details, "p", { className: "muted small", textContent: t("web.ask.model_used", { model: result.model }) });
       add(details, "pre", { className: "ask-facts", textContent: result.sent });
-    } catch (e) {
-      if (stillMine(mineTicket, askedSerial, askedTab)) say(e.message, true);
     } finally {
-      // Even when the menus were used meanwhile: this button belongs to this page only.
-      ask.button.disabled = false;
-      ask.button.textContent = t("web.ask.send");
+      button.disabled = false;
     }
   };
+  button.onclick = send;
+  question.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) send(); };
+}
+
+/** The model chosen in the settings when it is still installed, else the largest one. */
+function chosenModel(models) {
+  const kept = localStorage.getItem("model");
+  return models.find(m => m.name === kept)?.name ?? models.reduce((a, b) => a.size >= b.size ? a : b).name;
+}
+
+/** Where the data is: an update of the app never touches this folder. */
+async function showStorage(view) {
+  const card = add(view, "section", { className: "card" });
+  add(card, "h3", { textContent: t("web.storage") });
+  add(card, "p", { className: "muted", textContent: t("web.storage_note") });
+  if (!serial) return;
+  const mine = request;
+  let found;
+  try { found = await api(`${base()}/storage`); } catch (e) { return say(e.message, true); }
+  if (mine !== request) return;
+  add(card, "p", { className: "path", textContent: found.real ? `${found.directory} → ${found.real}` : found.directory });
+  const tiles = add(card, "dl", { className: "tiles" });
+  tile(tiles, t("web.storage_days"), number(found.days), found.first ? t("web.report.range", { first: fullDay(found.first), last: fullDay(found.last) }) : "");
+  tile(tiles, t("web.storage_nights"), number(found.nights));
+  tile(tiles, t("web.sessions"), number(found.sessions));
+  tile(tiles, t("web.storage_size"), t("web.storage_megabytes", { value: number(found.bytes / 1e6, 1) }), t("web.storage_files", { n: found.files }));
 }
 
 function showBackup(view) {
@@ -1495,98 +1566,205 @@ async function showStartDate(page) {
   clear.onclick = () => send(null, "web.start_cleared");
 }
 
+/** One line of settings: its name at the left, its control at the right. */
+function field(parent, name, control) {
+  const row = add(parent, "div", { className: "field" });
+  const label = add(row, control.matches("input, select") ? "label" : "span", { textContent: name });
+  if (label.htmlFor !== undefined) label.htmlFor = control.id = `field-${++field.count}`;
+  row.append(control);
+  return row;
+}
+field.count = 0;
+
+/** A choice among a few: a switch for on and off, buttons side by side for short names, else a list. */
+function choiceControl(name, choices, value, change, disabled = false) {
+  const ids = Object.keys(choices);
+  if (ids.length === 2 && ids.includes("on") && ids.includes("off")) {
+    const input = add(null, "input", { type: "checkbox", role: "switch", className: "switch", checked: value === "on", disabled });
+    input.onchange = () => change(input.checked ? "on" : "off");
+    return input;
+  }
+  if (ids.length <= 3 && Object.values(choices).join("").length <= (ids.length === 2 ? 34 : 26)) {
+    const box = add(null, "span", { className: "segments", role: "radiogroup", "aria-label": name }), group = `choice-${++field.count}`;
+    for (const id of ids) {
+      const label = add(box, "label");
+      add(label, "input", { type: "radio", name: group, checked: id === value, disabled, onchange: () => change(id) });
+      label.append(choices[id]);
+    }
+    return box;
+  }
+  const list = add(null, "select", { disabled, onchange: () => change(list.value) });
+  for (const id of ids) add(list, "option", { value: id, textContent: choices[id] });
+  list.value = value;
+  return list;
+}
+
 /** What belongs to this app and not to the watch: it is there without a watch too. */
-function showApp(page) {
-  const card = add(page, "section", { className: "card" });
-  add(card, "h3", { textContent: t("web.app") });
+function showApp(section) {
+  const card = add(section, "section", { className: "card" });
   const fields = add(card, "div", { className: "fields" });
-  const restart = () => {
-    sessionStorage.setItem("tab", "settings"); // come back here
-    location.reload();
-  };
-  const choice = (key, values, value, change) => {
-    const label = add(fields, "label", {}, add(null, "span", { textContent: t(key) }));
-    const list = add(label, "select");
-    for (const [id, text] of Object.entries(values)) add(list, "option", { value: id, textContent: text });
-    list.value = value;
-    list.onchange = () => change(list.value);
-  };
+  const choice = (key, values, value, change) => field(fields, t(key), choiceControl(t(key), values, value, change));
   choice("web.language", about.languages, lang, value => {
     localStorage.setItem("language", value);
-    restart();
+    sessionStorage.setItem("tab", "settings"); // come back here
+    location.reload();
+  });
+  choice("web.background", { on: "", off: "" }, movingSky() ? "on" : "off", value => {
+    localStorage.setItem("background", value);
+    sky.animate(movingSky());
   });
   if (!about.bluetooth) return;
   const routes = { auto: t("web.route.auto"), usb: t("web.route.usb") };
   choice("web.route", routes, cableOnly() ? "usb" : "auto", value => {
     localStorage.setItem("route", value);
-    restart();
+    refresh();
   });
   const paired = devices.some(d => d.bluetooth);
   add(card, "p", { className: "muted small", textContent: t(paired ? "web.bluetooth_note" : "web.bluetooth_pair") });
 }
 
-async function showSettings(page) {
-  showApp(page);
-  const view = add(page, "div");
-  showBackup(page);
-  const mine = request;
-  if (serial) await showStartDate(page);
-  if (mine !== request) return;
-  if (!device()?.connected) return empty(view, "web.settings_offline").classList.add("spaced");
-  if (busy) return empty(view, "web.settings_busy").classList.add("spaced"); // shown again when the copy ends
-  const found = await api(`${base()}/settings`);
-  if (mine !== request) return;
-  if (!found.length) return empty(view, "web.no_settings").classList.add("spaced");
-  const changes = {}, saveText = n => n ? t("web.save_changes", { n }) : t("web.save");
-  const bar = add(null, "div", { className: "row spaced" });
-  const save = add(bar, "button", { className: "primary", textContent: t("web.save"), disabled: true });
-  add(bar, "p", { className: "muted", textContent: t("web.backup") });
-  for (const [group, present] of Map.groupBy(found, s => s.group)) {
-    const card = add(view, "section", { className: "card" });
+async function showAssistantSettings(section) {
+  const card = add(section, "section", { className: "card" });
+  const fields = add(card, "div", { className: "fields" });
+  field(fields, t("web.ask.on_home"), choiceControl("", { on: "", off: "" }, localStorage.getItem("assistant") ?? "on",
+    value => localStorage.setItem("assistant", value)));
+  if (serial) {
+    const mine = request;
+    let found;
+    try { found = await api(`${base()}/ask`); } catch (e) { return say(e.message, true); }
+    if (mine !== request) return;
+    if (found.error) add(card, "p", { className: "notice", textContent: found.error });
+    else field(fields, t("web.ask.model"), choiceControl(t("web.ask.model"), Object.fromEntries(found.models.map(m => [m.name, m.name])),
+      chosenModel(found.models), value => localStorage.setItem("model", value)));
+  }
+  add(card, "p", { className: "muted small", textContent: t("web.ask.local_note") });
+}
+
+/**
+ * The settings of the watch. Without the cable they are shown as last copied and cannot be changed:
+ * what can be set is visible all the same, with what to do.
+ */
+async function showWatchSettings(section) {
+  const mine = request, asked = serial;
+  const view = add(null, "div"), wait = add(null, "div", { className: "waiting", role: "status", "aria-label": t("web.loading") });
+  section.lastElementChild.replaceWith(view);
+  if (!serial) return empty(view, "web.empty");
+  view.append(wait);
+  live = !!device()?.connected && !busy;
+  let found = { live: false, date: null, items: [] };
+  try { found = await api(`${base()}/settings`); } catch (e) { if (live) say(e.message, true); }
+  if (mine !== request || serial !== asked || !view.isConnected) return;
+  wait.remove();
+  live = found.live;
+  const locked = !found.live;
+
+  const head = add(view, "section", { className: `card link-state${locked ? "" : " on"}` });
+  const drawing = svg(head, "svg", { viewBox: "0 0 84 48", "aria-hidden": "true" });
+  const plug = svg(drawing, "g", { class: "plug" });
+  svg(plug, "path", { d: "M2 24h14M16 16h16v16H16zM32 20h7v8h-7" });
+  svg(drawing, "path", { d: "M46 15v18M58 11h14a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H58a6 6 0 0 1-6-6V17a6 6 0 0 1 6-6zM60 11l2-8h6l2 8M60 37l2 8h6l2-8" });
+  const words = add(head, "div");
+  add(words, "h3", { textContent: t(!locked ? "web.settings_live" : busy ? "web.settings_busy" : "web.settings_offline") });
+  const d = device();
+  add(words, "p", { className: "muted", textContent: locked
+    ? (found.date ? t("web.settings_copy", { date: `${fullDay(found.date)}, ${time(found.date)}` }) : "")
+    : [d?.clock && t("web.clock", { time: `${fullDay(d.clock)}, ${time(d.clock)}` }), t("web.backup")].filter(Boolean).join(" · ") });
+  if (!found.items.length) return empty(view, "web.no_settings");
+
+  const changes = {}, invalid = new Set();
+  const groups = add(view, "div", { className: `groups${locked ? " locked" : ""}` });
+  const bar = add(view, "div", { className: "save-bar", hidden: true });
+  const count = add(bar, "span");
+  add(bar, "button", { textContent: t("web.settings_undo"), onclick: () => showWatchSettings(section) });
+  const save = add(bar, "button", { className: "primary", textContent: t("web.save") });
+  const update = () => {
+    const n = Object.keys(changes).length;
+    pendingChanges = n > 0;
+    bar.hidden = !n;
+    count.textContent = t("web.settings_changes", { n });
+    save.disabled = invalid.size > 0;
+  };
+  update();
+  for (const [group, present] of Map.groupBy(found.items, s => s.group)) {
+    const card = add(groups, "section", { className: "card" });
     add(card, "h3", { textContent: t(`group.${group}`) });
     const fields = add(card, "div", { className: "fields" });
     for (const s of present) {
-      const key = s.key, label = add(fields, "label", {}, add(null, "span", { textContent: t(`setting.${key}`) }));
-      const holder = add(label, "span");
-      let input;
+      const { key } = s, name = t(`setting.${key}`);
+      let row, control;
+      const change = (value, valid = true) => {
+        value === s.value ? delete changes[key] : changes[key] = value;
+        valid ? invalid.delete(key) : invalid.add(key);
+        row.classList.toggle("changed", key in changes);
+        update();
+      };
       if (s.type === "choice") {
-        input = add(holder, "select");
         // A value this app does not know stays selected and is never sent back.
         const known = s.choices.includes(s.value) ? s.choices : [s.value, ...s.choices];
-        known.forEach(c => add(input, "option", { value: c, textContent: texts[`value.${c}`] ?? c }));
-      } else if (s.type === "time") input = add(holder, "input", { type: "time", required: true });
-      else {
-        input = add(holder, "input", { type: "number", min: s.min, max: s.max, step: s.step, required: true });
-        add(holder, "span", { className: "unit", textContent: ` ${s.unit}` });
+        control = choiceControl(name, Object.fromEntries(known.map(c => [c, texts[`value.${c}`] ?? c])), s.value, change, locked);
+        row = field(fields, name, control);
+        continue;
       }
+      const input = s.type === "time" ? add(null, "input", { type: "time", required: true, disabled: locked })
+        : add(null, "input", { type: "number", min: s.min, max: s.max, step: s.step, required: true, disabled: locked });
       input.value = s.value;
-      input.addEventListener("input", () => {
-        input.value === s.value ? delete changes[key] : changes[key] = input.value;
-        label.classList.toggle("changed", key in changes);
-        const count = Object.keys(changes).length;
-        save.textContent = saveText(count);
-        save.disabled = !count || !!view.querySelector(":invalid");
-      });
+      input.oninput = () => change(input.value, input.checkValidity());
+      row = field(fields, name, input);
+      if (s.unit) { input.remove(); add(row, "span", {}, input, add(null, "span", { className: "unit", textContent: ` ${s.unit}` })); }
     }
   }
-  view.append(bar);
   save.onclick = async () => {
     save.disabled = true;
     save.textContent = t("web.saving");
     try {
       const { changed } = await api(`${base()}/settings`, changes);
-      await select("settings");
+      pendingChanges = false;
+      await showWatchSettings(section);
       say(t("web.saved", { n: changed.length }));
     } catch (e) {
       say(e.message, true);
       save.disabled = false;
-      save.textContent = saveText(Object.keys(changes).length);
+      save.textContent = t("web.save");
     }
   };
+}
+let pendingChanges = false; // never throw away what the person is typing
+
+function showSettings(view) {
+  const page = add(view, "div", { className: "settings" });
+  const list = add(page, "div", { className: "settings-list" }), content = add(page, "div");
+  const section = key => {
+    const part = add(content, "section");
+    add(part, "h2", { textContent: t(key) });
+    add(list, "button", { textContent: t(key), onclick: () => part.scrollIntoView({ behavior: "smooth", block: "start" }) });
+    return part;
+  };
+  const watch = section("web.settings_watch");
+  watch.id = "watch-settings";
+  if (device()) {
+    const { serial: own, name } = device();
+    const input = add(null, "input", { type: "text", maxLength: 30, className: "wide", placeholder: name, value: localStorage.getItem(`name-${own}`) ?? "" });
+    input.onchange = () => {
+      const given = input.value.trim();
+      given ? localStorage.setItem(`name-${own}`, given) : localStorage.removeItem(`name-${own}`);
+      refresh();
+    };
+    field(add(watch, "section", { className: "card" }), t("web.device_name"), input);
+  }
+  add(watch, "div");
+  showApp(section("web.app"));
+  showAssistantSettings(section("web.ask"));
+  const stored = section("web.your_data"), kept = add(stored, "div"), start = add(stored, "div");
+  showStorage(kept);
+  showBackup(kept);
+  if (serial) showStartDate(start);
+  return showWatchSettings(watch);
 }
 
 async function open(show) {
   request++;
+  live = null;
+  pendingChanges = false;
   hideTip();
   say();
   $("view").replaceChildren();
@@ -1594,12 +1772,22 @@ async function open(show) {
 }
 const TABS = {
   overview: showOverview, sleep: showSleep, activity: showActivity, sessions: showSessions,
-  report: showReport, ask: showAsk, settings: showSettings,
+  report: showReport, settings: showSettings,
 };
 function mark(tab) {
   current = tab;
   weightOpen = false; // a tab change leaves the weight view
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
+  $("sync").hidden = tab === "overview"; // the home page has a large one
+  placeMark();
+}
+/** The pill behind the open tab slides to it. */
+function placeMark() {
+  const open = $("tabs").querySelector("[aria-selected=true]");
+  if (!open) return;
+  $("tabs").style.setProperty("--tab-x", `${open.offsetLeft}px`);
+  $("tabs").style.setProperty("--tab-w", `${open.offsetWidth}px`);
+  $("tabs").scrollLeft = open.offsetLeft - ($("tabs").clientWidth - open.offsetWidth) / 2; // on a phone they do not all fit
 }
 function select(tab) {
   mark(tab);
@@ -1607,6 +1795,11 @@ function select(tab) {
 }
 
 const device = () => devices.find(d => d.serial === serial);
+/** The name the person gave it, else its own, with the serial number only when two have the same. */
+function deviceName(d) {
+  const given = x => localStorage.getItem(`name-${x.serial}`) || x.name;
+  return devices.some(x => x !== d && given(x) === given(d)) ? `${given(d)} (${d.serial})` : given(d);
+}
 const base = () => `/api/${encodeURIComponent(serial)}`;
 const cableOnly = () => localStorage.getItem("route") === "usb";
 /** The cable is faster, and the only way to set the clock: Bluetooth is for a watch that is not plugged in. */
@@ -1619,44 +1812,94 @@ async function refresh() {
     $("watch").textContent = e.message;
     return;
   }
-  if (!device()) serial = (devices.find(d => d.connected) ?? devices[0])?.serial ?? null;
+  if (!device()) serial = (devices.find(d => d.connected) ?? devices.find(d => d.serial === localStorage.getItem("device")) ?? devices[0])?.serial ?? null;
   const list = $("device");
   list.hidden = devices.length < 2;
-  list.replaceChildren(...devices.map(d => add(null, "option", { value: d.serial, textContent: `${d.name} (${d.serial})` })));
+  list.replaceChildren(...devices.map(d => add(null, "option", { value: d.serial, textContent: deviceName(d) })));
   list.value = serial;
+  showStatus();
   const d = device();
-  const parts = !d?.connected ? [t(wireless(d) ? "web.wireless" : "web.offline")] : d.error ? [d.error] : [
-    devices.length < 2 && d.name, d.battery != null && t("web.battery", { percent: d.battery }),
-    d.clock && t("web.clock", { time: `${fullDay(d.clock)}, ${time(d.clock)}` }),
-  ];
-  $("watch").textContent = parts.filter(Boolean).join(" · ");
-  showSync();
   if (d?.syncing && !busy) follow({ running: true, files: 0 }); // started before this page was loaded
+  // The cable was plugged in or removed: the settings of the watch open or close by themselves.
+  if (live != null && !busy && live !== !!d?.connected && !pendingChanges) showWatchSettings($("watch-settings"));
 }
-function showSync() {
+function showStatus() {
   const d = device();
+  $("watch").classList.toggle("on", !!d?.connected || wireless(d));
+  $("watch").textContent = [
+    devices.length < 2 && d && deviceName(d), t(d?.connected ? "web.by_cable" : wireless(d) ? "web.by_bluetooth" : "web.absent"),
+    d?.connected && d.battery != null && `${d.battery} %`,
+  ].filter(Boolean).join(" · ");
+  showSync();
+}
+/** Draw the ring of a copy button. Its texts and its state are given by showSync(). */
+function orb(button) {
+  const root = svg(button, "svg", { viewBox: "0 0 200 200", "aria-hidden": "true" }), id = `ring-${++field.count}`;
+  const colours = svg(svg(root, "defs"), "linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 1 });
+  [1, 2, 3].forEach(n => svg(colours, "stop", { offset: (n - 1) / 2, class: `stop${n}` }));
+  const ring = { cx: 100, cy: 100, r: 88, pathLength: 100, stroke: `url(#${id})`, transform: "rotate(-90 100 100)" };
+  svg(root, "circle", { cx: 100, cy: 100, r: 88, class: "track" });
+  svg(root, "circle", { ...ring, class: "charge", "stroke-dasharray": "100 100", "stroke-dashoffset": 100, visibility: "hidden" });
+  svg(svg(root, "g", { class: "turning" }), "circle", { ...ring, "stroke-dasharray": "34 66" });
+  svg(root, "path", { class: "arrows", d: "M80 57a20 20 0 0 1 35-10l5 5M120 38v14h-14M120 65a20 20 0 0 1-35 10l-5-5M80 84V70h14" });
+  svg(root, "path", { class: "check", pathLength: 1, d: "M80 62l14 14 28-30" });
+  const text = add(button, "span", { className: "orb-text" });
+  add(text, "span", { className: "orb-main" });
+  add(text, "span", { className: "orb-sub" });
+}
+const relative = new Intl.RelativeTimeFormat(lang, { numeric: "auto", style: "short" });
+function since(iso) {
+  const minutes = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (minutes < 1) return relative.format(0, "second");
+  if (minutes < 60) return relative.format(-Math.max(0, minutes), "minute");
+  return minutes < 1440 ? relative.format(-Math.round(minutes / 60), "hour") : relative.format(-Math.round(minutes / 1440), "day");
+}
+let copied = null; // the files of the copy that runs, or "done" for a few seconds after it
+function showSync() {
+  const d = device(), near = wireless(d), can = !!d?.connected || near;
   $("device").disabled = busy;
-  $("sync").disabled = busy || !(d?.connected || wireless(d));
-  if (!busy) $("sync").textContent = t(wireless(d) ? "web.sync_bluetooth" : "web.sync");
+  sky.energy(busy ? 1 : 0);
+  const state = busy ? "busy" : copied === "done" ? "done" : can ? "" : "off";
+  // The ring is the battery when it is known; full when the copy has just ended.
+  const level = state === "done" ? 100 : d?.connected ? d.battery ?? 0 : 0;
+  const main = busy ? number(copied ?? 0) : t(state === "done" ? "web.sync_done" : "web.sync");
+  const sub = busy ? t("web.sync_files", { n: copied ?? 0 }) : d?.last_copy ? t("web.sync_last", { when: since(d.last_copy) }) : "";
+  for (const button of document.querySelectorAll(".orb")) {
+    button.disabled = busy || !can;
+    for (const name of ["busy", "done", "off"]) button.classList.toggle(name, name === state);
+    const charge = button.querySelector(".charge");
+    charge.setAttribute("stroke-dashoffset", 100 - level);
+    charge.setAttribute("visibility", level ? "visible" : "hidden"); // an empty one would leave a dot
+    button.querySelector(".orb-main").textContent = main;
+    button.querySelector(".orb-sub").textContent = sub;
+    button.title = busy ? t("web.syncing", { n: copied ?? 0 }) : t("web.sync");
+    button.setAttribute("aria-label", button.title);
+  }
+  if ($("sync-hint")) $("sync-hint").textContent = busy ? (near ? t("web.syncing_bluetooth") : "")
+    : d?.error ? d.error : d?.connected ? (d.battery != null ? t("web.battery", { percent: d.battery }) : "") : t(near ? "web.wireless" : "web.offline");
 }
 /** Show a copy that runs on the computer until it ends. A first copy over Bluetooth takes minutes. */
 async function follow(state) {
   busy = true;
+  copied = state.files;
   showSync();
   try {
     while (state.running) {
-      $("sync").textContent = t("web.syncing", { n: state.files });
-      if (state.bluetooth) $("watch").textContent = t("web.syncing_bluetooth");
+      copied = state.files;
+      showSync();
       await new Promise(done => setTimeout(done, 1000));
       state = await api(`${base()}/sync`);
     }
     busy = false;
+    copied = state.error ? null : "done";
+    if (copied) setTimeout(() => { if (copied === "done") { copied = null; showSync(); } }, 6000);
+    await refresh(); // the time of the copy
     await reload(); // after a failure too: the files copied before it are kept
     if (state.error) throw new Error(state.error);
-    const { copied, drift, zone } = state;
+    const { drift, zone } = state;
     const fixed = drift == null ? t("web.clock_unknown") : zone ? t("web.zone_fixed")
       : Math.abs(drift) > 2 ? t("web.clock_fixed", { gap: gap(drift) }) : t("web.clock_right");
-    say(t("web.synced", { n: copied }) + " " + fixed);
+    say(t("web.synced", { n: state.copied }) + " " + fixed);
   } catch (e) { say(e.message, true); }
   busy = false;
   showSync();
@@ -1669,8 +1912,9 @@ async function reload() {
   await select(current);
 }
 
-$("sync").onclick = async () => {
+async function startSync() {
   busy = true;
+  copied = 0;
   showSync();
   let state;
   try {
@@ -1681,10 +1925,14 @@ $("sync").onclick = async () => {
     return say(e.message, true);
   }
   follow(state);
-};
+}
+orb($("sync"));
+$("sync").onclick = startSync;
 $("device").setAttribute("aria-label", t("web.device"));
 $("device").onchange = async () => {
   serial = $("device").value;
+  localStorage.setItem("device", serial);
+  showStatus();
   try { await reload(); } catch (e) { say(e.message, true); }
   refresh();
 };
@@ -1693,6 +1941,7 @@ for (const tab in TABS) {
   b.dataset.tab = tab;
   b.setAttribute("role", "tab");
 }
+addEventListener("resize", placeMark);
 $("version").textContent = `Nanuk Sync ${about.version}`;
 if (sessionStorage.getItem("tab") in TABS) current = sessionStorage.getItem("tab");
 sessionStorage.removeItem("tab");

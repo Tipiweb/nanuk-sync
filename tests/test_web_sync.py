@@ -9,9 +9,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from nanuk_sync import bluetooth, cli, i18n, web
+from fake import device_settings, physical, preferences
+
+from nanuk_sync import bluetooth, cli, i18n, settings, web
 from nanuk_sync.device import DeviceError, Port
-from nanuk_sync.sync import Report
+from nanuk_sync.sync import SETTLED_FILE, Report
 from nanuk_sync.web import App, make_server
 
 FILES = ("/U/0/20260301/A.BPB", "/U/0/20260302/B.BPB")
@@ -292,13 +294,34 @@ class WebSyncTest(unittest.TestCase):
         self.assertFalse(state["running"])
         self.assertNotIn("error", state)
 
+    def test_settings_during_a_copy_use_the_copy_without_waiting(self):
+        self.enterContext(mock.patch.object(web, "PATIENCE", 0.01))
+        root = self.dir / "AAA"
+        for remote, content in (
+            (settings.DEVICE, device_settings()),
+            (settings.PREFERENCES, preferences()),
+            (settings.PHYSICAL, physical()),
+        ):
+            path = root / remote.lstrip("/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (root / SETTLED_FILE).write_bytes(b"{}\n")
+        self.copy.spin = True
+        self.app.sync("AAA", {})
+        self.assertTrue(self.copy.started.wait(5))
+        found = self.app.settings("AAA")
+        self.assertFalse(found["live"])
+        self.assertIsNotNone(found["date"])
+        values = {item["key"]: item["value"] for item in found["items"]}
+        self.assertEqual(values["alarm.time"], "06:00")
+        self.app.stop()
+
     def test_a_request_during_a_copy_is_answered_and_not_left_waiting(self):
         self.enterContext(mock.patch.object(web, "PATIENCE", 0.01))
         self.copy.spin = True
         self.app.sync("AAA", {})
         self.assertTrue(self.copy.started.wait(5))
         for request in (
-            lambda: self.app.settings("AAA"),
             lambda: self.app.change("AAA", {"weight": "80"}),
             lambda: self.app.start_date("AAA", {"start": None}),
         ):

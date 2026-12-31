@@ -9,6 +9,7 @@ import json
 import re
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -40,6 +41,7 @@ from . import (
     running,
     scale,
     settings,
+    sync,
     trends,
     weight,
     wire,
@@ -51,6 +53,8 @@ from .i18n import t
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/aurora.js": ("aurora.js", "text/javascript; charset=utf-8"),
+    "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
@@ -58,6 +62,15 @@ UPLOAD_MAX = 2 << 30
 # Seconds that a request waits for the end of a conversation with a device. A copy can last minutes.
 PATIENCE = 15
 COLUMNS = ("elapsed", "hr", "altitude", "speed", "lat", "lon")
+
+
+def _display_path(path: Path) -> str:
+    """Write the user's home as ~ in a path shown by the API."""
+    try:
+        relative = path.relative_to(Path.home())
+    except ValueError:
+        return str(path)
+    return str(Path("~") / relative)
 
 
 class _Stopped(Exception):
@@ -102,6 +115,7 @@ class App:
         out = []
         for serial in sorted({*names, *ports, *paired}):
             port, ble = ports.get(serial), paired.get(serial)
+            stamp = sync.last_copy(data.device_dir(self.root, serial))
             item = {
                 "serial": serial,
                 "name": names.get(serial) or (port or ble).product,
@@ -109,6 +123,7 @@ class App:
                 "connected": port is not None,
                 "bluetooth": ble is not None,
                 "syncing": serial in syncing,
+                "last_copy": stamp.isoformat() if stamp else None,
             }
             if port and self.lock.acquire(blocking=False):
                 # Never wait for a copy here: a first Bluetooth copy takes seven minutes.
@@ -278,9 +293,26 @@ class App:
             weighing = self._weigh_state is not None and self._weigh_state["running"]
         return copying or weighing
 
-    def settings(self, serial: str) -> list[dict]:
-        with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
-            values = settings.read_all(watch)
+    def settings(self, serial: str) -> dict:
+        root = data.device_dir(self.root, serial)
+        with self._jobs_lock:
+            state = self._jobs.get(serial)
+            copying = state is not None and state["running"]
+        plugged = any(port.serial == serial for port in cli.find_ports())
+        if plugged and not copying:
+            with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
+                values = settings.read_all(watch)
+            live, copied = True, None
+        else:
+            # A copy in progress may still be writing: local reads never take the device lock.
+            values = settings.read_copy(root)
+            live, copied = False, sync.last_copy(root)
+            if not plugged and all(value is None for value in values.values()):
+                # Keep the old error when neither a watch nor a copied setting is available.
+                port = cli.choose_port(serial)
+                with self.quiet(), cli.open_watch(port) as watch:
+                    values = settings.read_all(watch)
+                live, copied = True, None
         items = [
             {
                 "key": key,
@@ -291,13 +323,43 @@ class App:
             for key, value in values.items()
             if value is not None
         ]
-        return items
+        return {"live": live, "date": copied.isoformat() if copied else None, "items": items}
 
     def change(self, serial: str, changes) -> dict:
         if not isinstance(changes, dict) or not all(isinstance(v, str) for v in changes.values()):
             raise settings.SettingError(t("error.request"))
         with self.quiet(), cli.open_watch(cli.choose_port(serial)) as watch:
             return {"changed": [asdict(c) for c in settings.change(watch, changes)]}
+
+    def storage(self, serial: str) -> dict:
+        """Where this device's data is, how much there is, and the days it covers."""
+        directory = self.root.absolute()
+        root = data.device_dir(directory, serial)
+        file_count = byte_count = 0
+        for path in root.rglob("*"):
+            try:
+                info = path.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue  # a copy can make a file vanish during the count
+            if stat.S_ISREG(info.st_mode):
+                file_count += 1
+                byte_count += info.st_size
+        days = data.days(root)
+        sessions = data.sessions(root, i18n.language())
+        stamps = [day.date for day in days] + [session.start.date().isoformat() for session in sessions]
+        resolved = directory.resolve()
+        return {
+            "directory": _display_path(directory),
+            "real": _display_path(resolved) if resolved != directory else None,
+            "files": file_count,
+            "bytes": byte_count,
+            "days": len(days),
+            "nights": sum(day.sleep_minutes is not None for day in days),
+            "sessions": len(sessions),
+            "first": min(stamps) if stamps else None,
+            "last": max(stamps) if stamps else None,
+            "settings_backups": _display_path(settings.backup_dir()),
+        }
 
     def history(self, serial: str) -> dict:
         root = data.device_dir(self.root, serial)
@@ -590,6 +652,8 @@ class Handler(BaseHTTPRequestHandler):
             self._run(self.app.sync_state, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/settings", path):
             self._run(self.app.settings, m[1])
+        elif m := re.fullmatch(r"/api/([^/]+)/storage", path):
+            self._run(self.app.storage, m[1])
         elif m := re.fullmatch(r"/api/([^/]+)/session/([\d-]+)", path):
             self._run(self.app.session, m[1], m[2])
         elif m := re.fullmatch(r"/export/([^/]+)/([\d-]+)\.(gpx|tcx)", path):

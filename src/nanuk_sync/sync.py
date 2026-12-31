@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import data
@@ -25,6 +25,15 @@ SETTLED_FILE = "settled.json"
 # A quick copy trusts the size of the files outside day folders above this one: logs and
 # continuous heart rate, a megabyte that would be read again each time. Settings are smaller.
 QUICK_LIMIT = 4096  # bytes
+
+
+def last_copy(root: Path) -> datetime | None:
+    """The local time, to the second, of the last copy that reached its end."""
+    try:
+        modified = (root / SETTLED_FILE).stat().st_mtime
+    except FileNotFoundError:
+        return None
+    return datetime.fromtimestamp(modified).replace(microsecond=0)
 
 
 @dataclass

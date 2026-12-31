@@ -183,7 +183,7 @@ avec une vraie clé.
 
 ### Questions sur vos données
 
-`nanuk ask` et l'onglet *Questions* calculent une réponse à partir de trois choix : une mesure, un calcul et une période. Les
+`nanuk ask` et l'assistant de l'*Accueil* calculent une réponse à partir de trois choix : une mesure, un calcul et une période. Les
 menus se passent d'IA : `nanuk ask --metric sleep --period last_28_days`. Pour demander avec vos mots, installez vous-même
 [Ollama](https://ollama.com) et un modèle ; Nanuk n'en télécharge jamais. Le modèle, sur votre ordinateur seulement, fait alors
 juste ces trois choix : il reçoit votre question, les noms des mesures et les mois avec des données, jamais une valeur, et il

@@ -102,9 +102,11 @@ def _balance(days: list[data.Day]) -> dict | None:
 
 
 def _activity(days: list[data.Day], today: date) -> dict | None:
-    """The last day that counts for steps, the seven days that end on it, and the person's usual steps."""
+    """Today, or else the last day that counts for steps, the seven days that end on it, and the person's usual steps."""
     value, counts = trends.METRICS["steps"]
-    known = sorted((d for d in days if counts(d)), key=lambda d: d.date)
+    # A day counts once the watch was worn long enough; today counts at once, and the page says "so far".
+    now = today.isoformat()
+    known = sorted((d for d in days if counts(d) or (d.date == now and value(d))), key=lambda d: d.date)
     if not known:
         return None
     last = known[-1]
@@ -208,7 +210,7 @@ def _week(sessions: list[data.Session], today: date) -> dict:
 
 
 def _night(root: Path, day: data.Day) -> dict | None:
-    """The night of a day that has one: its hours, its real length and its phases."""
+    """The night of a day that has one: its hours, awake minutes, real length and phases."""
     detail = data.night(root, day.date)
     if detail is None:
         # The day has sleep but the night cannot be read again: show nothing rather than guess.
@@ -216,6 +218,7 @@ def _night(root: Path, day: data.Day) -> dict | None:
     return {
         "date": day.date,
         "minutes": day.sleep_minutes,
+        "awake": day.awake_minutes,
         "start": day.sleep_start,
         "end": day.sleep_end,
         "seconds": detail["seconds"],

@@ -842,7 +842,7 @@ class WebTest(OllamaBase):
         self.assertNotIn("/api/ask/models", script)
         self.assertIn("mineTicket === ticket", script)
         self.assertIn("askedSerial", script)
-        self.assertIn('t("web.ask.metric")', script)
+        self.assertIn('menu("web.ask.metric")', script)
         self.assertIn(".ask-facts { white-space: pre-wrap;", style)
 
 

@@ -1,6 +1,6 @@
 # Questions with a local AI model
 
-`nanuk ask` and the web app's *Questions* tab answer a question about the copied data in two steps. A local
+`nanuk ask` and the assistant of the web app's *Home* tab answer a question about the copied data in two steps. A local
 model ([Ollama](https://ollama.com), on this computer) only turns the question into one to three calculations —
 a measurement, a calculation and a period, each chosen from a fixed list. Nanuk Sync then computes every figure
 and every judgement itself, from the copied files. The model never sees health data and never writes a word

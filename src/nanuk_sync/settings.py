@@ -216,6 +216,20 @@ class Change:
     new: str
 
 
+def _decode(files: dict[str, bytes], tolerant: bool = False) -> dict[str, str | None]:
+    """Decode each file separately; a tolerant read turns a damaged file into None values."""
+    values = {}
+    for file in LAST_MODIFIED:
+        keys = [key for key, setting in SETTINGS.items() if setting.file == file]
+        try:
+            values.update({key: read_value(SETTINGS[key], files[file]) for key in keys})
+        except (ValueError, TypeError, struct.error, OverflowError):
+            if not tolerant:
+                raise
+            values.update(dict.fromkeys(keys))  # one damaged file must not hide the others
+    return values
+
+
 def read_all(watch: Watch) -> dict[str, str | None]:
     files = {}
     for path in LAST_MODIFIED:
@@ -223,7 +237,18 @@ def read_all(watch: Watch) -> dict[str, str | None]:
             files[path] = watch.read(path)
         except StatusError:
             files[path] = b""  # this model does not have it
-    return {key: read_value(s, files[s.file]) for key, s in SETTINGS.items()}
+    return _decode(files)
+
+
+def read_copy(root: Path) -> dict[str, str | None]:
+    """Read the three settings files from a copy that keeps the watch's layout."""
+    files = {}
+    for path in LAST_MODIFIED:
+        try:
+            files[path] = (root / path.lstrip("/")).read_bytes()
+        except FileNotFoundError:
+            files[path] = b""
+    return _decode(files, tolerant=True)
 
 
 def backup_dir() -> Path:

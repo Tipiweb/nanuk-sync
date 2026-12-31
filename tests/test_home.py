@@ -190,7 +190,14 @@ class MetricTest(unittest.TestCase):
 class ActivityTest(unittest.TestCase):
     def test_none_without_a_counted_day(self):
         self.assertIsNone(home._activity([], TODAY))
-        self.assertIsNone(home._activity([day("2026-03-10", steps=100, worn_minutes=60)], TODAY))
+        self.assertIsNone(home._activity([day("2026-03-09", steps=100, worn_minutes=60)], TODAY))
+
+    def test_today_counts_at_once(self):
+        # Worn for an hour so far: the page shows today's steps, not those of the last full day.
+        days = [day("2026-03-08", steps=7000, worn_minutes=700), day("2026-03-10", steps=100, worn_minutes=60)]
+        found = home._activity(days, TODAY)
+        self.assertEqual((found["date"], found["steps"], found["today"]), ("2026-03-10", 100, True))
+        self.assertIsNone(home._activity([day("2026-03-10", steps=0, worn_minutes=0)], TODAY))
 
     def test_the_last_counted_day(self):
         days = [
@@ -402,6 +409,7 @@ class HomeTest(Base):
             {
                 "date": "2026-03-10",
                 "minutes": 444,
+                "awake": 0,
                 "start": "23:00",
                 "end": "06:24",
                 "seconds": 26640.0,
@@ -495,6 +503,18 @@ class HomeTest(Base):
         self.assertEqual(found["last"], "2026-03-10")
         self.assertEqual(len(found["sentences"]), 1)
         self.assertIn("14 more nights are needed", found["sentences"][0])
+
+    def test_night_includes_awake_minutes(self):
+        night(
+            self.root,
+            TODAY,
+            (2026, 3, 9, 23, 0),
+            (2026, 3, 10, 7, 0),
+            phases=((0, -2), (600, -5)),
+        )
+        found = home.home(self.root, TODAY, "en")
+        self.assertEqual(found["night"]["awake"], 10)
+        self.assertEqual(found["night"]["minutes"], 470)
 
     def test_only_sessions(self):
         when = TODAY - timedelta(days=10)

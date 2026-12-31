@@ -161,6 +161,13 @@ def collect(app: App, serials: list[str], languages: list[str]) -> tuple[dict, d
             keep(request_key("GET", f"{base}/weight"), lang, app.weight(serial))
             keep(request_key("GET", f"{base}/sync"), lang, app.sync_state(serial))
             keep(request_key("GET", f"{base}/settings"), lang, app.settings(serial))
+            storage = app.storage(serial)
+            storage.update(
+                directory="~/.local/share/nanuk-sync",
+                real=None,
+                settings_backups="~/.local/state/nanuk-sync/backups",
+            )
+            keep(request_key("GET", f"{base}/storage"), lang, storage)
             for session in history["sessions"]:
                 keep(request_key("GET", f"{base}/session/{session['id']}"), lang, app.session(serial, session["id"]))
                 # The exports are most of the weight of the site and only their title changes: one language is enough.
@@ -265,7 +272,7 @@ def write_site(output: Path, found: dict, aliases: dict[str, str]) -> None:
     for alias, target in aliases.items():
         index[alias] = index[target]
     _write(output / "index.json", index)
-    for name in ("app.js", "app.css", "icon.svg"):
+    for name in ("app.js", "aurora.js", "arrange.js", "app.css", "icon.svg"):
         # Copied without any change, so that the demo always follows the app.
         (output / name).write_bytes(files("nanuk_sync").joinpath("static", name).read_bytes())
     for name in ("demo.js", "demo.css"):

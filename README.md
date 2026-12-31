@@ -176,7 +176,7 @@ Hardware-key plugins have not been tested on a real key.
 
 ### Questions about your data
 
-`nanuk ask` and the *Questions* tab compute an answer from three choices: a measurement, a calculation and a period. The menus
+`nanuk ask` and the assistant of the *Home* tab compute an answer from three choices: a measurement, a calculation and a period. The menus
 need no AI: `nanuk ask --metric sleep --period last_28_days`. To ask in your own words, install [Ollama](https://ollama.com) and
 a model yourself; Nanuk never downloads one. The model, on your computer only, then just makes the three choices: it receives
 your question, the names of the measurements and the months that hold data, never a value, and it writes nothing that is shown.

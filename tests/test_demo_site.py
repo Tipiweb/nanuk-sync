@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "tools")]
 import build_demo
 
 DAYS = 10  # fewer days than the real demo: the test must stay quick
-COPIED = ("app.js", "app.css", "icon.svg")  # copied without any change
+COPIED = ("app.js", "aurora.js", "arrange.js", "app.css", "icon.svg")  # copied without any change
 
 
 def period_start(day: date, period: str) -> date:
@@ -68,6 +68,7 @@ class DemoSiteTest(unittest.TestCase):
                 f"GET /api/{serial}/weight",
                 f"GET /api/{serial}/sync",
                 f"GET /api/{serial}/settings",
+                f"GET /api/{serial}/storage",
                 f"POST /api/{serial}/answer",
             }
             # The nights and the heart days the page can ask for.
@@ -103,8 +104,8 @@ class DemoSiteTest(unittest.TestCase):
             self.assertEqual(set(group), combos)
 
     def test_no_absolute_path_remains(self):
-        # app.js, app.css and icon.svg are copied unchanged: the "/api" strings of app.js are
-        # request keys that demo.js answers, not addresses. Every other file must be relative.
+        # Files in COPIED are unchanged: the "/api" strings of app.js are request keys that
+        # demo.js answers, not addresses. Every other file must be relative.
         machine = (str(ROOT), str(Path.home()), tempfile.gettempdir())
         for path in sorted(self.site.rglob("*")):
             if not path.is_file() or path.name in COPIED:
@@ -148,12 +149,34 @@ class DemoSiteTest(unittest.TestCase):
             "GET /api/DEMO0001/weight",
             "GET /api/DEMO0001/sync",
             "GET /api/DEMO0001/settings",
+            "GET /api/DEMO0001/storage",
             f"GET /export/DEMO0001/{session}.gpx",
             f"GET /export/DEMO0001/{session}.tcx",
         ]
         for key in same:
             with self.subTest(key=key):
                 self.assertIsInstance(self.index[key], str)
+
+    def test_demo_settings_are_live(self):
+        for serial in self.serials():
+            with self.subTest(serial=serial):
+                found = self.answer(f"GET /api/{serial}/settings")
+                self.assertEqual(set(found), {"live", "date", "items"})
+                self.assertTrue(found["live"])
+                self.assertIsNone(found["date"])
+                values = {item["key"]: item["value"] for item in found["items"]}
+                self.assertEqual(values["alarm.time"], "06:00")
+
+    def test_storage_uses_invented_paths(self):
+        for serial in self.serials():
+            with self.subTest(serial=serial):
+                found = self.answer(f"GET /api/{serial}/storage")
+                self.assertEqual(found["directory"], "~/.local/share/nanuk-sync")
+                self.assertIsNone(found["real"])
+                self.assertEqual(found["settings_backups"], "~/.local/state/nanuk-sync/backups")
+                published = json.dumps(found)
+                for prefix in (str(ROOT), str(Path.home()), tempfile.gettempdir()):
+                    self.assertNotIn(prefix, published)
 
     def test_only_demo_serial_numbers(self):
         serials = set()
