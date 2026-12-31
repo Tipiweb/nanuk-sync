@@ -32,4 +32,4 @@ body:
     id: version
     attributes:
       label: nanuk --version, Python, system
-      placeholder: Nanuk Sync 0.1.0, Python 3.14, Ubuntu 26.04 or macOS 15
+      placeholder: Nanuk Sync 0.2.0, Python 3.14, Ubuntu 26.04 or macOS 15

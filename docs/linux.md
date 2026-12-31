@@ -5,26 +5,17 @@ Allow ten minutes the first time.
 
 > [!NOTE]
 > The .deb is built, installed and removed again by the automatic checks on Ubuntu, and the window was
-> tried on one desktop: Ubuntu 26.04 with GNOME.
+> tried on one desktop, Ubuntu 26.04 with GNOME, where it copied a Loop 2.
 > If something does not work, [tell us](#if-it-does-not-work).
 
 ## 1. Install
 
-From the next release on, the .deb file is attached to each release on the
-[GitHub page](https://github.com/Tipiweb/nanuk-sync/releases). Meanwhile, build it from a clone of the
-project:
+Download `nanuk-sync_0.2.0_all.deb` from the
+[latest release](https://github.com/Tipiweb/nanuk-sync/releases/latest), then **double-click it** (the software center
+opens), or, in a terminal, from the folder of the download:
 
 ```sh
-python3 tools/build_deb.py
-```
-
-This writes `nanuk-sync_<version>_all.deb` in the current folder. `dpkg-deb`, which does the work, is
-already installed on Debian and Ubuntu.
-
-Then install the package: **double-click the file** (the software center opens), or, in a terminal:
-
-```sh
-sudo apt install ./nanuk-sync_0.1.0_all.deb
+sudo apt install ./nanuk-sync_0.2.0_all.deb
 ```
 
 The package brings what the window needs (GTK and WebKit) with it, and it installs the udev rule that
@@ -83,7 +74,7 @@ If both are installed, the one in `~/.local/bin` comes first in the `PATH`: it i
 
 ## 6. Update
 
-Install the new .deb again, the same way as the first time (double-click, or
+Install the new .deb, the same way as the first time (double-click, or
 `sudo apt install ./nanuk-sync_<version>_all.deb`). Your data stays.
 
 ## 7. Remove
@@ -107,3 +98,8 @@ them; delete those folders yourself if you no longer want them.
 Still stuck, or everything works? Both help us:
 [fill in this form](https://github.com/Tipiweb/nanuk-sync/issues/new/choose) with the model of the
 computer, the model of the watch and the text shown, **without the serial number or your data**.
+
+## Build it yourself
+
+`python3 tools/build_deb.py`, from a clone of the project, writes the same file in the current folder. It needs
+`dpkg-deb`, which Debian and Ubuntu already have.

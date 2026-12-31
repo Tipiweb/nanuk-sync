@@ -22,7 +22,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 **Fermez le Terminal et ouvrez-le de nouveau**, puis installez Nanuk Sync :
 
 ```sh
-uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
+uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.2.0/nanuk_sync-0.2.0-py3-none-any.whl
 ```
 
 ## 2. Brancher la montre

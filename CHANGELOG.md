@@ -2,18 +2,19 @@
 
 This project follows [semantic versioning](https://semver.org). Before 1.0, anything may change.
 
-## Unreleased
+## 0.2.0 (2026-12-31)
+
+**New**
 
 - Nanuk as an application on Linux: a .deb package with an icon in the menu, the udev rule, and `nanuk app`, which opens
   the web app in a window of its own ([docs/linux.md](docs/linux.md)). It uses GTK and WebKit from the system; without
   them, `nanuk app` opens the browser
-- `nanuk web` started twice opens the page that is already there, instead of "Address already in use"
 - A home page in the web app, in place of *Overview*: widgets for the last night, the heart rate, its variability and the
   breathing at night, the nervous balance, activity, weight, the last session and the week. Each opens its detail, and
   *Customize* hides or moves them. One or two sentences compare the last night with your own past, without a score
   ([docs/advice.md](docs/advice.md))
-- The breathing rate at night and the nervous balance that the watch computes, on the home page and in the *Sleep* tab.
-  Seen on a Grit X Pro; the watch leaves the balance out when it has too few recent nights
+- Copy over Bluetooth on Linux from a paired recent watch, with `nanuk sync --bluetooth` or from the web app when the
+  watch is not plugged in. It announces a sync, then only reads (experimental: tried with a Grit X Pro only)
 - Body weight from a paired Polar Balance scale (Linux): `nanuk weight` and the *Home* tab keep the weigh-ins of
   each device, one small file per weigh-in, in kilograms. The scale sends one weight, keeps no history and does not
   know who is on it, so a weigh-in belongs to the device it was started from ([docs/weight.md](docs/weight.md)).
@@ -23,15 +24,18 @@ This project follows [semantic versioning](https://semver.org). Before 1.0, anyt
   then only makes that choice. It never sees your data and writes no figure; models that run elsewhere are refused
 - The heart rate over a day, from what the watch measures by itself: `nanuk heart` and the *Activity* tab. Optionally, the
   range that a separately installed forecasting model expected
+- The breathing rate at night and the nervous balance that the watch computes, on the home page and in the *Sleep* tab.
+  Seen on a Grit X Pro; the watch leaves the balance out when it has too few recent nights
 - What is unusual for you: sleep, bedtime, night heart rate, variability and steps compared with your own past, in
   `nanuk advice` and in the web app
-- A route imported from a GPX file is now confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
+
+**Changed**
+
+- `nanuk web` started twice opens the page that is already there, instead of "Address already in use"
+- The web app shows how far a copy is. The language is now in *Settings*, with a choice to use USB only
+- A route imported from a GPX file is confirmed to show on the screen of a Grit X Pro, and `remove-route` to remove it and
   nothing else; the texts say so
 - A changed alarm time is confirmed on the screen of a Grit X Pro
-- The web app copies over Bluetooth when a paired watch is not plugged in, and shows how far a copy is. The language is now
-  in *Settings*, with a choice to use USB only
-- `nanuk sync --bluetooth` copies from a paired recent watch on Linux, without a dependency. It announces a
-  sync, then only reads (experimental: tried with a Grit X Pro only)
 
 ## 0.1.0 (2026-12-30)
 

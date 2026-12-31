@@ -24,9 +24,14 @@ bear in Inuktitut.
 
 In English and French. Written in Python (3.11+), with no dependencies.
 
-![A session in the web app: track, heart rate and altitude](docs/images/session.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.en.jpg">
+  <img alt="The home page: widgets for the last night, the heart, breathing, activity, weight and the last session" src="docs/images/home.en.jpg">
+</picture>
 
-![Sleep in the web app: stages of the night, bedtimes and heart rate](docs/images/sleep.jpg)
+![A session: track, heart rate, altitude and speed](docs/images/session.en.jpg)
+
+![Sleep: stages of the night, bedtimes and waking times](docs/images/sleep.en.jpg)
 
 *Invented data, from the [demo](CONTRIBUTING.md#try-it-without-a-watch).*
 
@@ -41,13 +46,14 @@ In English and French. Written in Python (3.11+), with no dependencies.
 **On Linux**, one of two ways is enough.
 
 The [.deb package](docs/linux.md), on Debian 12 or later and Ubuntu 24.04 or later, installs the command, the udev rule and
-an icon that opens Nanuk in a window of its own. The file is attached to each release, from the next one on.
+an icon that opens Nanuk in a window of its own. Download it from the
+[latest release](https://github.com/Tipiweb/nanuk-sync/releases/latest) and double-click it.
 
 Or use [uv](https://docs.astral.sh/uv/getting-started/installation/) (or `pipx install` with the same address):
 
 ```sh
-uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
-curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/70-nanuk-sync.rules
+uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.2.0/nanuk_sync-0.2.0-py3-none-any.whl
+curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.2.0/70-nanuk-sync.rules
 sudo cp 70-nanuk-sync.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 ```
@@ -87,10 +93,7 @@ web app has its own language menu.
 
 Data is kept in `~/.local/share/nanuk-sync` on Linux and in `~/Library/Application Support/nanuk-sync` on a Mac; use
 `--dir` to change it. Each device has its own directory there, named after its serial number, and files deleted from
-the watch are kept. With several devices, add `--device SERIAL` before the command.
-Data is kept in `~/.local/share/nanuk-sync`; use `--dir` to change it. Each device has its own directory there, named
-after its serial number, and files deleted from the watch are kept. With several devices, add `--device SERIAL` before
-the command. A start date (`nanuk start-date 2026-12-31`, `nanuk start-date --clear` to remove it, also in the web app
+the watch are kept. With several devices, add `--device SERIAL` before the command. A start date (`nanuk start-date 2026-12-31`, `nanuk start-date --clear` to remove it, also in the web app
 under *Settings*) hides and skips the days before it, which helps with a watch that had a previous owner: nothing is
 ever deleted, on the watch or on the computer, and a backup still contains everything.
 

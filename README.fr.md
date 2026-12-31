@@ -27,9 +27,14 @@ inuktitut.
 
 En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépendance.
 
-![Une séance dans l'application web : tracé, fréquence cardiaque et altitude](docs/images/session.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.fr.jpg">
+  <img alt="L'accueil : des widgets pour la dernière nuit, le cœur, la respiration, l'activité, le poids et la dernière séance" src="docs/images/home.fr.jpg">
+</picture>
 
-![Le sommeil dans l'application web : phases de la nuit, couchers et fréquence cardiaque](docs/images/sleep.jpg)
+![Une séance : tracé, fréquence cardiaque, altitude et vitesse](docs/images/session.fr.jpg)
+
+![Le sommeil : phases de la nuit, heures de coucher et de réveil](docs/images/sleep.fr.jpg)
 
 *Données inventées, tirées de la [démo](CONTRIBUTING.md#try-it-without-a-watch).*
 
@@ -44,14 +49,14 @@ En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépend
 **Sous Linux**, l'un de ces deux moyens suffit.
 
 Le [paquet .deb](docs/linux.md) (guide en anglais), sur Debian 12 ou Ubuntu 24.04 et plus récents, installe la commande, la
-règle udev et une icône qui ouvre Nanuk dans sa propre fenêtre. Le fichier est joint à chaque version, à partir de la
-prochaine.
+règle udev et une icône qui ouvre Nanuk dans sa propre fenêtre. Téléchargez-le depuis la
+[dernière version](https://github.com/Tipiweb/nanuk-sync/releases/latest) et double-cliquez dessus.
 
 Ou utilisez [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou `pipx install` avec la même adresse) :
 
 ```sh
-uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/nanuk_sync-0.1.0-py3-none-any.whl
-curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.1.0/70-nanuk-sync.rules
+uv tool install https://github.com/Tipiweb/nanuk-sync/releases/download/v0.2.0/nanuk_sync-0.2.0-py3-none-any.whl
+curl -LO https://github.com/Tipiweb/nanuk-sync/releases/download/v0.2.0/70-nanuk-sync.rules
 sudo cp 70-nanuk-sync.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 ```
