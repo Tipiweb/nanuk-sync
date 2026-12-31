@@ -1,0 +1,17 @@
+/* The banner of the online demo: thin, above the page, in the flow so that it hides
+   nothing, readable in light and dark with the variables of app.css, absent on paper. */
+#demo-banner {
+  margin: 0 0 4px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+#demo-banner a {
+  color: var(--accent);
+}
+@media print {
+  #demo-banner {
+    display: none;
+  }
+}

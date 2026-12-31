@@ -3,6 +3,7 @@ __pycache__/
 build/
 dist/
 .venv/
+site/
 
 # Never commit data from a watch: it holds health data and GPS tracks.
 *.BPB

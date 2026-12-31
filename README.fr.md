@@ -36,7 +36,7 @@ En français et en anglais. Écrit en Python (3.11 ou plus), sans aucune dépend
 
 ![Le sommeil : phases de la nuit, heures de coucher et de réveil](docs/images/sleep.fr.jpg)
 
-*Données inventées, tirées de la [démo](CONTRIBUTING.md#try-it-without-a-watch).*
+**[Essayez-la dans votre navigateur](https://tipiweb.github.io/nanuk-sync/)**, avec les mêmes données inventées et sans rien installer.
 
 > [!WARNING]
 > Ce projet n'est pas officiel : il n'est ni affilié à Polar Electro, ni approuvé par cette société. Il écrit sur la

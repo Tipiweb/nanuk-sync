@@ -154,9 +154,10 @@ def session(rng, start, sport, minutes, speed, heart):
     }
 
 
-def watch_files(rng, today):
+def watch_files(rng, today, days=DAYS):
+    """The files of the demo watch: `days` days of data ending today, and the sessions."""
     files = {"/DEVICE.BPB": device("Demo watch")}
-    for ago in range(DAYS):
+    for ago in range(days):
         day = today - timedelta(days=ago)
         folder = f"/U/0/{day:%Y%m%d}"
         files[f"{folder}/DSUM/DSUM.BPB"] = activity(day, rng.randrange(4000, 15000))
@@ -181,10 +182,11 @@ def watch_files(rng, today):
         (8, 2, 70, 24.5, 138),
         (11, 1, 30, 12.1, 164),
         (16, 1, 55, 10.2, 148),
-        *((ago, 1, rng.randrange(25, 65), rng.uniform(9.5, 12), rng.randrange(138, 162)) for ago in range(20, DAYS, 9)),
+        *((ago, 1, rng.randrange(25, 65), rng.uniform(9.5, 12), rng.randrange(138, 162)) for ago in range(20, days, 9)),
     )
     for ago, *details in plan:
-        files |= session(rng, today.replace(hour=17, minute=5) - timedelta(days=ago), *details)
+        if ago < days:
+            files |= session(rng, today.replace(hour=17, minute=5) - timedelta(days=ago), *details)
     return files
 
 
@@ -197,6 +199,33 @@ def weigh(seconds, stopped=lambda: False):
     return round(random.uniform(69, 71), 1)
 
 
+def devices(rng, today, days=DAYS):
+    """The simulated devices of the demo as ports: the watch and the band on a cable, and the wireless one.
+
+    The random draw is the one main() made, so that tools/build_demo.py gets the very same
+    data. `days` shortens the history; the default is unchanged.
+    """
+    old = {"/DEVICE.BPB": device("Demo band")}
+    for ago in range(min(40, days)):
+        day = today - timedelta(days=ago)
+        steps = rng.randrange(3000, 12000)
+        old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, steps)
+        old[f"/U/0/{day:%Y%m%d}/ACT/ASAMPL0.BPB"] = classes(rng, day, steps)
+    ports = [
+        Port(FakeWatch(watch_files(rng, today, days)).path, "Demo watch", "DEMO0001"),
+        Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),
+    ]
+    paired = [Port(FakeWatch(watch_files(rng, today, days)).path, "Demo wireless", "DEMO0003", bluetooth=True)]
+    return ports, paired
+
+
+def weigh_ins(rng, today, root, days=DAYS):
+    """Add the invented weigh-ins of the demo watch to its copied folder, oldest first."""
+    for ago in range(min(88, days), 0, -4):
+        when = today.replace(hour=7) - timedelta(days=ago, minutes=rng.randrange(40))
+        weight.add(root / "DEMO0001", when, round(70 + math.sin(ago / 20) + rng.gauss(0, 0.4), 1))
+
+
 def main():
     options = ArgumentParser(description="Nanuk Sync with simulated devices")
     options.add_argument("--http-port", type=int, default=8018)
@@ -207,17 +236,7 @@ def main():
     i18n.use(i18n.system_language())
     rng = random.Random(1)
     today = datetime.now().replace(minute=0, second=0, microsecond=0)
-    old = {"/DEVICE.BPB": device("Demo band")}
-    for ago in range(40):
-        day = today - timedelta(days=ago)
-        steps = rng.randrange(3000, 12000)
-        old[f"/U/0/{day:%Y%m%d}/DSUM/DSUM.BPB"] = activity(day, steps)
-        old[f"/U/0/{day:%Y%m%d}/ACT/ASAMPL0.BPB"] = classes(rng, day, steps)
-    ports = [
-        Port(FakeWatch(watch_files(rng, today)).path, "Demo watch", "DEMO0001"),
-        Port(FakeLoop(old).path, "Demo band", "DEMO0002", hid=True),
-    ]
-    paired = [Port(FakeWatch(watch_files(rng, today)).path, "Demo wireless", "DEMO0003", bluetooth=True)]
+    ports, paired = devices(rng, today)
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.dict(os.environ, XDG_STATE_HOME=f"{directory}/state"),
@@ -227,9 +246,7 @@ def main():
         mock.patch.object(scale, "paired", lambda: True),
         mock.patch.object(scale, "weigh", weigh),
     ):
-        for ago in range(88, 0, -4):
-            when = today.replace(hour=7) - timedelta(days=ago, minutes=rng.randrange(40))
-            weight.add(Path(directory) / "data/DEMO0001", when, round(70 + math.sin(ago / 20) + rng.gauss(0, 0.4), 1))
+        weigh_ins(rng, today, Path(directory) / "data")
         try:
             if args.window:
                 window.run(Path(directory) / "data", args.http_port)

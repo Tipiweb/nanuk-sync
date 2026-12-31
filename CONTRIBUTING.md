@@ -15,6 +15,12 @@ This opens the web app with two simulated devices and invented data. Nothing rea
 `--window` opens it as `nanuk app` does (Linux, with the packages named in `packaging/control`): try a download, a link and
 a restart by hand after a change to `window.py`, because the automatic tests have no screen.
 
+## The online demo
+
+Build it with `python3 tools/build_demo.py --output site` and look at it with `python3 -m http.server -d site`: the demo
+above as static files, whose requests `tools/demo_site/demo.js` answers from the stored files. GitHub rebuilds and publishes
+it on each push and each day (`.github/workflows/demo.yml`).
+
 ## Run the checks
 
 ```sh

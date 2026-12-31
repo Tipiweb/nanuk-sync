@@ -2,6 +2,10 @@
 
 This project follows [semantic versioning](https://semver.org). Before 1.0, anything may change.
 
+## Unreleased
+
+- An online demo of the web app with invented data: https://tipiweb.github.io/nanuk-sync/
+
 ## 0.2.0 (2026-12-31)
 
 **New**

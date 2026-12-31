@@ -33,7 +33,7 @@ In English and French. Written in Python (3.11+), with no dependencies.
 
 ![Sleep: stages of the night, bedtimes and waking times](docs/images/sleep.en.jpg)
 
-*Invented data, from the [demo](CONTRIBUTING.md#try-it-without-a-watch).*
+**[Try it in your browser](https://tipiweb.github.io/nanuk-sync/)**, with the same invented data and nothing to install.
 
 > [!WARNING]
 > This is an unofficial project, not affiliated with or endorsed by Polar Electro. It writes to the watch through an
